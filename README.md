@@ -3,7 +3,7 @@
 Web-App für den Jahresbericht des Gefahrgutbeauftragten nach § 8 Abs. 5 GbV. Läuft im Browser auf iPhone, iPad und Mac, nach dem ersten Laden offline. Alle Daten liegen im Browser des Geräts (IndexedDB).
 
 ## Bereitstellen
-Statische Dateien ohne Build-Schritt. Den Ordner auf einem HTTPS-Webspace ablegen (z. B. Netlify: Ordner hochladen). HTTPS ist für den Offline-Betrieb nötig. Lokal: `npm start`, dann http://localhost:8080.
+Statische Dateien ohne Build-Schritt. Bereitstellung über GitHub Pages aus dem Branch `main` (Ordner `/`); jeder andere HTTPS-Webspace geht ebenso. HTTPS ist für den Offline-Betrieb nötig. Lokal: `npm start`, dann http://localhost:8080.
 
 ## Grundsätze
 - Nur Daten aus Belegen, importierten Stofflisten oder Eingaben. Nicht Belegbares ist gelb („kann ich nicht nachschlagen – bitte prüfen“) und zählt erst nach Bestätigung.
