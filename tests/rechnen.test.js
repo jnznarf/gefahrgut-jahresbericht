@@ -1,0 +1,72 @@
+// Stoffeinträge in diesen Tests sind frei erfunden (UN 99xx) und dienen nur der Prüfung der Programmlogik.
+import test from "node:test"; import assert from "node:assert/strict";
+import { Dez, parseZahl, parseDatum } from "../js/dezimal.js";
+import { mengenstufe, hauptklasse } from "../js/regeln.js";
+import { auswerten, punkte, mehrjahre } from "../js/auswertung.js";
+import { bestaetige, geschaeftsjahr } from "../js/pruefung.js";
+import { leseCSV, ausRohwerten, stofflisteAus, rateZuordnung, LISTENFELDER, normVerkehr } from "../js/tabelle.js";
+import { positionenAus, richtungAus } from "../js/ki.js";
+import { berichtBloecke, HINWEIS_C, alsHtml } from "../js/bericht.js";
+import { prozent } from "../js/diagramme.js";
+const L = (v, ausgabe, von, bis, ein, ueb) => ({ id: v + ausgabe, vorschrift: v, ausgabe, von, bis, uebergangBis: ueb || "", datei: "test.csv", eintraege: ein });
+const E = (un, klasse, vg, bk = "2", x = {}) => ({ un, name: "Teststoff " + un, klasse, code: "", vg, bk, hinweis: "", fundstelle: "Zeile 1", ...x });
+const ein = [E("9901", "3", "II"), E("9902", "8", "II"), E("9902", "8", "III", "3"), E("9903", "2", "", "2"), E("9904", "3", "I", "1")];
+const listen = [L("ADR", "2025", "2025-01-01", "2026-12-31", ein, "2027-06-30"), L("IMDG", "2025", "2025-01-01", "2026-12-31", ein), L("IATA", "2025", "2025-01-01", "2025-12-31", ein)];
+const kunde = { id: "k", name: "Muster GmbH", gjBeginnMonat: 1 }; let n = 0;
+const pos = o => ({ id: "p" + ++n, lfd: n, kundeId: "k", jahr: 2025, datum: "2025-03-01", belegnr: "B" + n, richtung: "versendet", verkehr: ["ADR"], un: "9901", benennung: "Teststoff", klasse: "3", vg: "II", menge: "1000", einheit: "kg", mengenart: "netto", dichte: "", art: "regulaer", befoerderungseinheit: "", stoff: {}, hinweise: [], quelle: {}, ...o });
+const aw = (...p) => auswerten({ kunde, jahr: 2025, positionen: p, listen });
+const gr = a => a.offen[0]?.e.gruende.map(g => g.text).join(" ");
+
+test("Abnahme 1: 5,000 t und 5,001 t", () => {
+  assert.equal(aw(pos({ menge: "5000" })).stufe.text, "bis 5 t"); assert.equal(aw(pos({ menge: "5001" })).stufe.text, "mehr als 5 bis 50 t");
+  for (const [t, s] of [["50", "mehr als 5 bis 50 t"], ["50.000001", "mehr als 50 bis 1.000 t"], ["1000", "mehr als 50 bis 1.000 t"], ["1000.001", "mehr als 1.000 t"]]) assert.equal(mengenstufe(Dez.von(t)).text, s);
+});
+test("Abnahme 2: 2.500 kg versendet + 1.500 kg empfangen = 4,000 t", () => { const g = aw(pos({ menge: "2500" }), pos({ menge: "1500", richtung: "empfangen" })).regulaer.a.gesamt; assert.deepEqual([g.versendet.de(), g.empfangen.de(), g.summe.de()], ["2,500", "1,500", "4,000"]); });
+test("Abnahme 3: 200 Liter ohne Dichte bleibt offen", () => {
+  const a = aw(pos({ menge: "200", einheit: "l" })); assert.equal(a.offen.length, 1); assert.match(gr(a), /ohne belegte Dichte – kann ich nicht nachschlagen – bitte prüfen/); assert.equal(a.regulaer.a.gesamt.summe.de(), "0,000"); assert.throws(() => bestaetige(a.offen[0].p, a.offen[0].e));
+  assert.equal(aw(pos({ menge: "200", einheit: "l", dichte: "0.789" })).regulaer.a.gesamt.summe.deVoll(), "0,1578");
+});
+test("Abnahme 4: unbekannte UN-Nummer, keine Klasse erfunden", () => { const a = aw(pos({ un: "9999", klasse: "" })); assert.equal(a.offen.length, 1); assert.equal(a.offen[0].e.klasse, ""); assert.match(gr(a), /kann ich nicht nachschlagen – bitte prüfen/); assert.equal(a.regulaer.a.anzahl, 0); });
+test("Abnahme 5: LQ, EQ, 1.1.3.6 nur in Abschnitt C", () => {
+  const b = pos({ menge: "3000" }), vor = aw(b), nach = aw(b, pos({ menge: "700", art: "LQ" }), pos({ menge: "20", art: "EQ" }), pos({ menge: "300", art: "1136" }));
+  assert.equal(nach.regulaer.a.gesamt.summe.de(), vor.regulaer.a.gesamt.summe.de()); assert.equal(nach.regulaer.b.ADR.gesamt.summe.de(), "3,000"); assert.equal(nach.stufe.t.de(), "3,000");
+  assert.deepEqual(["LQ", "EQ", "1136"].map(x => nach.sonder[x].a.gesamt.summe.de()), ["0,700", "0,020", "0,300"]); assert.equal(nach.stufe.tMitC.de(), "4,020");
+});
+test("Abnahme 6: Straße und See", () => { const a = aw(pos({ menge: "2000", verkehr: ["ADR", "IMDG"] })); assert.equal(a.regulaer.b.ADR.gesamt.summe.de(), "2,000"); assert.equal(a.regulaer.b.IMDG.gesamt.summe.de(), "2,000"); assert.equal(a.regulaer.a.gesamt.summe.de(), "2,000"); assert.equal(a.stufe.t.de(), "2,000"); });
+
+test("Luftverkehr getrennt, kombinierte Sendung zählt", () => { const a = aw(pos({ verkehr: ["IATA"] }), pos({ verkehr: ["ADR", "IATA"], menge: "500" })); assert.deepEqual([a.stufe.t.de(), a.stufe.luft.de(), a.stufe.luftKombiniert.de()], ["0,500", "1,000", "0,500"]); });
+test("fehlende Liste, abweichende Klasse, Mehrfacheinträge, Doppelte", () => {
+  assert.match(gr(aw(pos({ verkehr: ["RID"], klasse: "" }))), /Keine Stoffliste RID/); assert.equal(aw(pos({ verkehr: ["RID"], klasse: "" })).offen[0].e.klasse, "");
+  assert.match(gr(aw(pos({ verkehr: ["ADR", "RID"], klasse: "" }))), /Klasse nicht belegt \(RID\)/);
+  assert.match(gr(aw(pos({ klasse: "8" }))), /weicht/); assert.match(gr(aw(pos({ un: "9902", klasse: "8", vg: "" }))), /2 Einträge/); assert.equal(aw(pos({ un: "9902", klasse: "8", vg: "III" })).ok.length, 1);
+  const d = aw(pos({ belegnr: "X" }), pos({ belegnr: "X" })); assert.equal(d.alle.length, 2); assert.equal(d.offen.length, 1); assert.match(gr(d), /doppelter Beleg/);
+  assert.ok(aw(pos({}), pos({ mengenart: "brutto" })).regulaer.a.mischung);
+});
+test("Bestätigung gilt nur für den bestätigten Stand", () => { const p = pos({ mengenart: "" }); let a = aw(p); assert.equal(a.offen.length, 1); bestaetige(p, a.offen[0].e); assert.equal(aw(p).ok.length, 1); p.menge = "9"; assert.equal(aw(p).offen.length, 1); });
+test("Ausgabe nach Beförderungsdatum", () => { const p = pos({ datum: "2027-02-01", jahr: 2027 }), neu = L("ADR", "2027", "2027-01-01", "2028-12-31", [E("9901", "8", "II")]); const a = auswerten({ kunde, jahr: 2027, positionen: [p], listen: [...listen, neu] }); assert.match(gr(a), /mehrere Ausgaben/); p.stoff = { ADR: { listeId: "ADR2025" } }; assert.equal(auswerten({ kunde, jahr: 2027, positionen: [p], listen: [...listen, neu] }).ok.length, 1); });
+test("Punkte 1.1.3.6", () => {
+  const q = o => pos({ befoerderungseinheit: "HU-1", ...o }), r = (...p) => punkte(aw(...p).alle)[0];
+  assert.equal(r(q({ menge: "333" })).ok, true); assert.equal(r(q({ menge: "334" })).ok, false);
+  const g = r(q({ menge: "300" }), q({ menge: "20", un: "9904", vg: "I" })); assert.equal(g.summe.deVoll(), "1.900"); assert.equal(g.ok, false); assert.equal(r(q({ mengenart: "brutto" })).ok, null);
+});
+test("Frist und Geschäftsjahr", () => { assert.equal(aw().frist, "2026-06-30"); const k = { ...kunde, gjBeginnMonat: 7 }; assert.deepEqual(geschaeftsjahr(k, 2025), { von: "2024-07-01", bis: "2025-06-30", name: "2024/2025" }); assert.equal(auswerten({ kunde: k, jahr: 2025, positionen: [], listen }).frist, "2025-12-31"); });
+test("Zahlen, Datum, Klassen", () => {
+  assert.equal(parseZahl("1.234,567").wert, "1234.567"); assert.equal(parseZahl("1.234").wert, "1234"); assert.equal(parseZahl("1.234", "auto").mehrdeutig, true); assert.equal(parseZahl("1,234.5", "en").wert, "1234.5"); assert.equal(parseZahl("ca. 5").wert, null); assert.equal(parseZahl(0.1 + 0.2).wert.length > 0, true);
+  assert.equal(parseDatum("28.05.2026"), "2026-05-28"); assert.ok(!parseDatum("31.02.2025")); assert.equal(hauptklasse("4.1"), "4.1"); assert.ok(!hauptklasse("33")); assert.equal(hauptklasse("1.4S"), "1");
+  assert.equal([..."1234567890"].reduce(s => s.plus("0.1"), Dez.NULL).deVoll(), "1"); assert.equal(prozent(Dez.von("1"), Dez.von("3")), "33,3"); assert.equal(Dez.von("5.0004").de(), "5,000");
+  assert.deepEqual(normVerkehr("Straße/See"), ["ADR", "IMDG"]);
+});
+test("CSV: Zeichensatz, Anführungszeichen, Zeilennummern", () => { const z = leseCSV(Uint8Array.from(Buffer.from('UN;Stoff;Menge\n1;"a;b\nc";1\n2;L\xf6sung;2', "latin1")).buffer)[0].zeilen; assert.equal(z[1].werte[1], "a;b\nc"); assert.equal(z[2].werte[1], "Lösung"); assert.equal(z[2].nr, 4); });
+test("Unlesbares wird leer und gelb", () => { const p = ausRohwerten({ un: "UN 9901", menge: "146", einheit: "kg/l", datum: "Mai", richtung: "?" }); assert.equal(p.einheit, ""); assert.equal(p.einheitRoh, "kg/l"); assert.equal(p.datum, ""); assert.equal(p.hinweise.length, 2); assert.equal(ausRohwerten({ menge: "1.250,5 kg" }).menge, "1250.5"); });
+test("Stoffliste: unlesbare Zeilen werden gemeldet", () => { const r = stofflisteAus([{ nr: 2, werte: ["9901", "A", "3", "II"] }, { nr: 3, werte: ["", "B", "", ""] }], rateZuordnung(["UN-Nummer", "Benennung", "Klasse", "Verpackungsgruppe"], LISTENFELDER)); assert.equal(r.eintraege.length, 1); assert.equal(r.verworfen.length, 1); });
+test("KI-Ergebnis startet immer offen", () => {
+  const k = { seite: 1, zitat: "z", belegnummer: "1", befoerderungsdatum: "01.03.2025", absender: "Muster GmbH & Co. KG", empfaenger: "Andere AG", verkehrstraeger: "ADR", un_nummer: "UN 9901", benennung: "T", klasse: "3", verpackungsgruppe: "II", menge: "10", einheit: "kg", mengenart: "netto", dichte: "", befoerderungsart: "", fahrzeug: "", unsicher: [] };
+  const p = { ...pos({}), ...positionenAus({ positionen: [k] }, { kunde })[0] }; assert.equal(p.richtung, "versendet"); const a = aw(p); assert.equal(a.offen.length, 1); assert.match(gr(a), /KI ausgelesen/); bestaetige(p, a.offen[0].e); assert.equal(aw(p).ok.length, 1);
+  assert.equal(richtungAus({ name: "Muster GmbH" }, "Mustermann AG", "X"), "");
+});
+test("Bericht: leere Pflichtfelder gelb, Hinweis C zweimal", () => {
+  const a = aw(pos({}), pos({ un: "9999" })), t = alsHtml(berichtBloecke({ a, bericht: {}, profil: null, belege: new Map(), bilder: [] }), s => String(s));
+  assert.ok((t.match(/<mark>\[ERGÄNZEN:/g) || []).length >= 7); assert.equal(t.split(HINWEIS_C).length - 1, 2); assert.match(t, /1 offene Position nicht in den Summen/);
+});
+test("Mehrjahresvergleich mit Nutzereingabe", () => { const j = mehrjahre({ kunde: { ...kunde, historie: [{ jahr: 2024, klasse: "gesamt", t: "12.5" }] }, positionen: [pos({})], listen, bis: 2025 }); assert.deepEqual(j.map(x => [x.jahr, x.gesamt.de(), x.eingabe]), [[2024, "12,500", true], [2025, "1,000", false]]); });
+test("Klassen in der Reihenfolge des ADR", async () => { const { KLASSENLISTE } = await import("../js/regeln.js"); assert.equal(KLASSENLISTE.join(), "1,2,3,4.1,4.2,4.3,5.1,5.2,6.1,6.2,7,8,9"); });

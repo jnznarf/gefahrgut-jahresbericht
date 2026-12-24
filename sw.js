@@ -1,0 +1,51 @@
+// Offline-Betrieb: alle Programmdateien werden beim ersten Laden vollständig gespeichert.
+const VERSION = "gj-1.0.0";
+const DATEIEN = ["./",
+  "manifest.webmanifest",
+  "css/app.css",
+  "icons/icon-180.png",
+  "icons/icon-192.png",
+  "icons/icon-512.png",
+  "js/app.js",
+  "js/auswertung.js",
+  "js/bericht.js",
+  "js/db.js",
+  "js/dezimal.js",
+  "js/diagramme.js",
+  "js/ki.js",
+  "js/laden.js",
+  "js/pruefung.js",
+  "js/regeln.js",
+  "js/tabelle.js",
+  "vendor/anthropic.js",
+  "vendor/docx.js",
+  "vendor/exceljs.min.js",
+  "vendor/pdf.min.mjs",
+  "vendor/pdf.worker.min.mjs",
+  "vendor/pdfjs/fonts/FoxitDingbats.pfb",
+  "vendor/pdfjs/fonts/FoxitFixed.pfb",
+  "vendor/pdfjs/fonts/FoxitFixedBold.pfb",
+  "vendor/pdfjs/fonts/FoxitFixedBoldItalic.pfb",
+  "vendor/pdfjs/fonts/FoxitFixedItalic.pfb",
+  "vendor/pdfjs/fonts/FoxitSerif.pfb",
+  "vendor/pdfjs/fonts/FoxitSerifBold.pfb",
+  "vendor/pdfjs/fonts/FoxitSerifBoldItalic.pfb",
+  "vendor/pdfjs/fonts/FoxitSerifItalic.pfb",
+  "vendor/pdfjs/fonts/FoxitSymbol.pfb",
+  "vendor/pdfjs/fonts/LiberationSans-Bold.ttf",
+  "vendor/pdfjs/fonts/LiberationSans-BoldItalic.ttf",
+  "vendor/pdfjs/fonts/LiberationSans-Italic.ttf",
+  "vendor/pdfjs/fonts/LiberationSans-Regular.ttf",
+  "vendor/pdfjs/jbig2.wasm",
+  "vendor/pdfjs/jbig2_nowasm_fallback.js",
+  "vendor/pdfjs/openjpeg.wasm",
+  "vendor/pdfjs/openjpeg_nowasm_fallback.js",
+  "vendor/pdfjs/qcms_bg.wasm",
+  "vendor/pdfmake.min.js",
+  "vendor/vfs_fonts.js"];
+self.addEventListener("install", e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(DATEIEN.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())));
+self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith("gj-") && x !== VERSION).map(x => caches.delete(x)))).then(() => self.clients.claim())));
+self.addEventListener("fetch", e => {
+  const u = new URL(e.request.url); if (e.request.method !== "GET" || u.origin !== location.origin) return; // API-Anfragen nie zwischenspeichern
+  e.respondWith(caches.open(VERSION).then(async c => await c.match(e.request.mode === "navigate" ? "./" : e.request, { ignoreSearch: true }) || fetch(e.request)));
+});

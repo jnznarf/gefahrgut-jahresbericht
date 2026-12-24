@@ -1,0 +1,136 @@
+// Prüfung der Positionen: Status, Gründe, Stoffzuordnung, Tonnen. Reine Funktionen ohne Oberfläche.
+import { Dez, datumDe } from "./dezimal.js";
+import { EINHEITEN, MODI, VERKEHR, hauptklasse, NICHT_NACHSCHLAGBAR as NN } from "./regeln.js";
+
+export function normUN(x) {
+  const m = /^(?:UN|ID)?\s*[-.]?\s*(\d{1,4})$/i.exec(String(x ?? "").trim());
+  return m ? m[1].padStart(4, "0") : "";
+}
+export function normVG(x) {
+  const t = String(x ?? "").trim().toUpperCase().replace(/^(VG|PG|VERPACKUNGSGRUPPE)\s*/, "");
+  return { I: "I", II: "II", III: "III", 1: "I", 2: "II", 3: "III" }[t] || "";
+}
+/** Tonnen als exakter Dezimalwert oder null */
+export function tonnen(p) {
+  const e = EINHEITEN[p.einheit];
+  if (!e || !p.menge) return null;
+  const m = Dez.von(p.menge);
+  if (m.cmp(0) <= 0) return null;
+  if (e.masse !== undefined) return m.durch10(e.masse);
+  if (!p.dichte) return null;
+  const d = Dez.von(p.dichte);
+  if (d.cmp(0) <= 0) return null;
+  const liter = e.volumen >= 0 ? m.durch10(e.volumen) : m.mal(new Dez(10n ** BigInt(-e.volumen)));
+  return liter.mal(d).durch10(3);
+}
+
+const index = new WeakMap();
+export function eintraegeZu(liste, un) {
+  let ix = index.get(liste);
+  if (!ix) { ix = new Map(); liste.eintraege.forEach((e, nr) => { const a = ix.get(e.un) || []; a.push({ ...e, nr }); ix.set(e.un, a); }); index.set(liste, ix); }
+  return ix.get(un) || [];
+}
+const sig = es => es.map(e => [hauptklasse(e.klasse), e.code, e.vg, e.bk, e.hinweis].join("|")).sort().join("#");
+
+/** Stoffzuordnung für einen Verkehrsträger */
+export function stoff(p, modus, listen) {
+  const G = []; const kurz = VERKEHR[modus].kurz;
+  const g = (code, text) => G.push({ code: code + ":" + modus, text });
+  if (!p.datum || !p.un) return { gruende: G, eintraege: [] };
+  const alle = listen.filter(l => l.vorschrift === modus);
+  const guelt = alle.filter(l => l.von <= p.datum && p.datum <= l.bis).sort((a, b) => b.von.localeCompare(a.von));
+  const ueber = alle.filter(l => l.bis < p.datum && l.uebergangBis && p.datum <= l.uebergangBis);
+  const moeglich = [...guelt, ...ueber];
+  const wahl = p.stoff?.[modus];
+  let liste = wahl?.listeId && moeglich.find(l => l.id === wahl.listeId);
+  if (!liste) liste = guelt[0];
+  if (!liste) { g("keine_liste", `Keine Stoffliste ${kurz} für den ${datumDe(p.datum)} hinterlegt – ${NN}`); return { gruende: G, eintraege: [], moeglich }; }
+  const eintraege = eintraegeZu(liste, p.un);
+  if (moeglich.length > 1 && !wahl?.listeId && moeglich.some(l => sig(eintraegeZu(l, p.un)) !== sig(eintraege)))
+    g("uebergang", `Am ${datumDe(p.datum)} sind mehrere Ausgaben ${kurz} anwendbar und unterscheiden sich für UN ${p.un} – bitte Ausgabe wählen`);
+  if (!eintraege.length) { g("un_unbekannt", `UN ${p.un} steht nicht in der Stoffliste ${kurz} ${liste.ausgabe} – ${NN}`); return { liste, eintraege, gruende: G, moeglich }; }
+  const hk = hauptklasse(p.klasse);
+  let eintrag = wahl && wahl.nr !== undefined && wahl.listeId === liste.id ? eintraege.find(e => e.nr === wahl.nr) : null;
+  if (!eintrag) {
+    if (eintraege.length === 1) eintrag = eintraege[0];
+    else {
+      const passt = eintraege.filter(e => (!p.vg || e.vg === p.vg) && (!hk || hauptklasse(e.klasse) === hk));
+      if (p.vg && passt.length === 1) eintrag = passt[0]; // Verpackungsgruppe aus dem Beleg bestimmt den Eintrag eindeutig
+      else g("mehrere", `UN ${p.un} hat ${eintraege.length} Einträge in ${kurz} ${liste.ausgabe} – bitte auswählen`);
+    }
+  }
+  if (hk && !eintraege.some(e => hauptklasse(e.klasse) === hk) || (hk && eintrag && hauptklasse(eintrag.klasse) !== hk))
+    g("klasse_abweichend", `Klasse ${p.klasse} im Beleg weicht von ${kurz} ${liste.ausgabe} ab (Klasse ${[...new Set((eintrag ? [eintrag] : eintraege).map(e => e.klasse))].join(" / ")})`);
+  else if (eintrag && /^1\.\d/.test(p.klasse || "") && /^1\.\d/.test(eintrag.code || "") && p.klasse.replace(/\s/g, "").slice(0, 3) !== eintrag.code.slice(0, 3))
+    g("klasse_abweichend", `Unterklasse ${p.klasse} im Beleg weicht vom Klassifizierungscode ${eintrag.code} (${kurz} ${liste.ausgabe}) ab`);
+  if (p.vg && (eintrag ? eintrag.vg !== p.vg : !eintraege.some(e => e.vg === p.vg)))
+    g("vg_abweichend", `Verpackungsgruppe ${p.vg} passt nicht zum Eintrag ${kurz} ${liste.ausgabe} (${(eintrag ? [eintrag] : eintraege).map(e => e.vg || "keine").join(" / ")})`);
+  if (eintrag?.hinweis) g("hinweis", `Stoffliste ${kurz} ${liste.ausgabe}: „${eintrag.hinweis}“`);
+  return { liste, eintraege, eintrag, gruende: G, moeglich };
+}
+
+/** Vollständige Prüfung. ctx: {listen, gj:{von,bis}, duplikate:Map(id→Nr.)} */
+export function pruefe(p, ctx) {
+  const G = []; const g = (code, text, hart = false) => G.push({ code, text, hart });
+  const st = {};
+  for (const m of p.verkehr || []) st[m] = stoff(p, m, ctx.listen);
+  if (!p.datum) g("datum", "Beförderungsdatum fehlt oder ist nicht lesbar", true);
+  else if (ctx.gj && (p.datum < ctx.gj.von || p.datum > ctx.gj.bis)) g("gj", `Datum ${datumDe(p.datum)} liegt außerhalb des Geschäftsjahres`, true);
+  if (!p.richtung) g("richtung", "Nicht belegt, ob versendet oder empfangen", true);
+  if (!p.verkehr?.length) g("verkehr", "Verkehrsträger nicht belegt", true);
+  if (!p.un) g("un", "UN-Nummer fehlt oder ist nicht lesbar", true);
+  for (const m of p.verkehr || []) for (const x of st[m].gruende) g(x.code, x.text);
+  // wirksame Klasse: Beleg/Eingabe, sonst Eintrag der Stoffliste. Nie von einer Vorschrift auf eine andere übertragen.
+  const hk = hauptklasse(p.klasse);
+  const klasseJe = {};
+  for (const m of p.verkehr || []) klasseJe[m] = (st[m].eintrag && hauptklasse(st[m].eintrag.klasse)) || hk;
+  const offenKl = (p.verkehr || []).filter(m => !klasseJe[m]);
+  if (p.klasse && !hk) g("klasse_unlesbar", `Klasse „${p.klasse}“ ist keine Klasse nach 2.1.1.1 ADR`, true);
+  else if (offenKl.length) g("klasse_fehlt", `Klasse nicht belegt (${offenKl.map(m => VERKEHR[m].kurz).join(", ")}) – ${NN}`, true);
+  const klasse = hk || (p.verkehr || []).map(m => klasseJe[m]).find(Boolean) || "";
+  if (new Set(Object.values(klasseJe).filter(Boolean)).size > 1) g("klasse_modi", "Die Klasse unterscheidet sich zwischen den Verkehrsträgern");
+  // Menge
+  const t = tonnen(p), e = EINHEITEN[p.einheit];
+  if (!p.menge) g("menge", "Menge fehlt oder ist nicht lesbar", true);
+  else if (Dez.von(p.menge).cmp(0) <= 0) g("menge", "Menge ist nicht größer als 0", true);
+  if (p.menge && !e) g("einheit", p.einheitRoh ? `Einheit „${p.einheitRoh}“ ist nicht eindeutig` : "Einheit fehlt", true);
+  if (e?.volumen !== undefined && !p.dichte) g("dichte", `Menge in ${p.einheit} ohne belegte Dichte – ${NN}`, true);
+  if (e?.volumen !== undefined && p.dichte && klasse === "2") g("gas_liter", "Gase: Literangabe kann der Fassungsraum des Gefäßes sein – Masse prüfen");
+  if (!p.mengenart) g("mengenart", "Nicht belegt, ob netto, brutto oder Nettoexplosivstoffmasse");
+  if (!p.benennung) g("benennung", "Benennung fehlt");
+  if (p.art === "1136" && !(p.verkehr || []).includes("ADR")) g("art_1136", "1.1.3.6 ADR ohne Verkehrsträger Straße");
+  if (ctx.duplikate?.has(p.id)) g("duplikat", `Möglicher doppelter Beleg (wie Nr. ${ctx.duplikate.get(p.id)})`);
+  for (const h of p.hinweise || []) g(h.code, h.text, !!h.hart);
+  const fp = fingerabdruck(p, st);
+  const b = p.bestaetigung;
+  const hart = G.some(x => x.hart);
+  const bestaetigt = !!b && !hart && b.fp === fp && G.every(x => b.codes.includes(x.code));
+  const geprueft = !G.length || bestaetigt;
+  const erstMitEintrag = (p.verkehr || []).map(m => st[m].eintrag).find(Boolean);
+  return { gruende: G, hart, status: geprueft ? "geprueft" : "offen", bestaetigt: bestaetigt && G.length > 0, t, klasse, klasseJe, vg: p.vg || erstMitEintrag?.vg || "", stoffe: st, fp };
+}
+function fingerabdruck(p, st) {
+  return JSON.stringify([p.datum, p.richtung, p.verkehr, p.un, p.klasse, p.vg, p.menge, p.einheit, p.mengenart, p.dichte, p.art,
+    MODI.map(m => st[m] ? [st[m].liste?.id, st[m].eintrag?.nr] : 0)]);
+}
+export function bestaetige(p, erg, notiz = "") {
+  if (erg.hart) throw new Error("Position hat fehlende Pflichtangaben");
+  p.bestaetigung = { zeit: new Date().toISOString(), fp: erg.fp, codes: erg.gruende.map(g => g.code), texte: erg.gruende.map(g => g.text), notiz };
+}
+
+/** Mögliche doppelte Belege: gleiche Belegnummer/Datum/UN/Menge/Einheit/Richtung. Die erste Position bleibt unmarkiert. */
+export function findeDuplikate(pos) {
+  const m = new Map(), dup = new Map();
+  for (const p of [...pos].sort((a, b) => a.lfd - b.lfd)) {
+    if (!p.un || !p.menge) continue;
+    const k = [p.belegnr.trim().toLowerCase(), p.datum, p.un, p.menge, p.einheit, p.richtung, p.vg].join("|");
+    if (m.has(k)) dup.set(p.id, m.get(k)); else m.set(k, p.lfd);
+  }
+  return dup;
+}
+export function geschaeftsjahr(kunde, jahr) { // jahr = Kalenderjahr, in dem das Geschäftsjahr endet
+  const s = kunde.gjBeginnMonat || 1, z = n => String(n).padStart(2, "0");
+  const von = s === 1 ? `${jahr}-01-01` : `${jahr - 1}-${z(s)}-01`;
+  const e = new Date(Date.UTC(jahr, s === 1 ? 12 : s - 1, 0));
+  return { von, bis: e.toISOString().slice(0, 10), name: s === 1 ? String(jahr) : `${jahr - 1}/${jahr}` };
+}
