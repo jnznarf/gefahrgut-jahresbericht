@@ -70,3 +70,18 @@ test("Bericht: leere Pflichtfelder gelb, Hinweis C zweimal", () => {
 });
 test("Mehrjahresvergleich mit Nutzereingabe", () => { const j = mehrjahre({ kunde: { ...kunde, historie: [{ jahr: 2024, klasse: "gesamt", t: "12.5" }] }, positionen: [pos({})], listen, bis: 2025 }); assert.deepEqual(j.map(x => [x.jahr, x.gesamt.de(), x.eingabe]), [[2024, "12,500", true], [2025, "1,000", false]]); });
 test("Klassen in der Reihenfolge des ADR", async () => { const { KLASSENLISTE } = await import("../js/regeln.js"); assert.equal(KLASSENLISTE.join(), "1,2,3,4.1,4.2,4.3,5.1,5.2,6.1,6.2,7,8,9"); });
+test("Ergänzung aus der Stoffliste: gekennzeichnet, Beleg bleibt unverändert", () => {
+  let p = pos({ klasse: "", vg: "", benennung: "" }), a = aw(p), e = a.ok[0].e;
+  assert.deepEqual([e.klasse, e.vg, e.benennung], ["3", "II", "Teststoff 9901"]); assert.equal(e.ergaenzt.klasse.quelle, "ADR 2025, Tabelle A"); assert.equal(e.ergaenzt.klasse.fundstelle, "Zeile 1"); assert.deepEqual([p.klasse, p.vg, p.benennung], ["", "", ""]);
+  assert.deepEqual(aw(pos({})).ok[0].e.ergaenzt, {});
+  // mehrere Einträge: gemeinsame Klasse steht fest, Verpackungsgruppe nicht; Position bleibt offen
+  a = aw(pos({ un: "9902", klasse: "", vg: "" })); e = a.offen[0].e; assert.deepEqual([e.klasse, e.vg], ["8", ""]); assert.match(gr(a), /2 Einträge/); assert.doesNotMatch(gr(a), /Klasse nicht belegt/); assert.equal(a.regulaer.a.gesamt.summe.de(), "0,000");
+  // verschiedene Klassen: nichts ergänzen
+  const l2 = [L("ADR", "2025", "2025-01-01", "2026-12-31", [E("9905", "3", "II"), E("9905", "8", "II")])]; a = auswerten({ kunde, jahr: 2025, positionen: [pos({ un: "9905", klasse: "", vg: "" })], listen: l2 }); assert.equal(a.offen[0].e.klasse, ""); assert.match(gr(a), /Klasse nicht belegt/);
+  // nie auf eine andere Vorschrift übertragen
+  a = aw(pos({ verkehr: ["ADR", "RID"], klasse: "" })); assert.equal(a.offen[0].e.klasseJe.RID, ""); assert.match(gr(a), /Klasse nicht belegt \(RID\)/);
+  // Beleg widerspricht der Liste: nichts ergänzen
+  a = aw(pos({ klasse: "8", vg: "", benennung: "" })); assert.deepEqual(a.offen[0].e.ergaenzt, {});
+  // unlesbare Belegangabe wird nicht überdeckt
+  a = aw(pos({ vg: "", hinweise: [{ code: "unlesbar:vg", text: "VG unlesbar" }] })); assert.equal(a.offen[0].e.ergaenzt.vg, undefined);
+});

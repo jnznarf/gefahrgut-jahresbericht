@@ -41,3 +41,4 @@ dialog{border:0;border-radius:12px;padding:20px;max-width:min(640px,94vw);width:
 .liste{list-style:none;margin:0;padding:0}.liste li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--l);padding:10px 0}.liste li:first-child{border:0}.liste li>span:first-child{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
 .treffer{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:560px){h1{font-size:21px}.karte{padding:13px}.raster{grid-template-columns:1fr 1fr}.unterschrift{grid-template-columns:1fr}#kopf .wahl{margin-left:0;width:100%}.bericht{padding:14px}}
+.erg{color:#124a8c;font-weight:600}.erg small{display:block;font-size:11.5px;font-weight:400;color:#124a8c}

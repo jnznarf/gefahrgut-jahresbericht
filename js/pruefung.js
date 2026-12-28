@@ -66,8 +66,15 @@ export function stoff(p, modus, listen) {
   if (p.vg && (eintrag ? eintrag.vg !== p.vg : !eintraege.some(e => e.vg === p.vg)))
     g("vg_abweichend", `Verpackungsgruppe ${p.vg} passt nicht zum Eintrag ${kurz} ${liste.ausgabe} (${(eintrag ? [eintrag] : eintraege).map(e => e.vg || "keine").join(" / ")})`);
   if (eintrag?.hinweis) g("hinweis", `Stoffliste ${kurz} ${liste.ausgabe}: „${eintrag.hinweis}“`);
-  return { liste, eintraege, eintrag, gruende: G, moeglich };
+  // Werte, die alle noch möglichen Einträge gemeinsam haben, stehen fest – auch wenn der Eintrag selbst noch zu wählen ist.
+  const inFrage = eintrag ? [eintrag] : (e => e.length ? e : eintraege)(eintraege.filter(e => (!p.vg || e.vg === p.vg) && (!hk || hauptklasse(e.klasse) === hk)));
+  const gleich = f => { const w = new Set(inFrage.map(f)); return w.size === 1 ? [...w][0] || "" : ""; };
+  const widerspruch = G.some(x => /_abweichend:/.test(x.code)); // dann kann auch die UN-Nummer falsch sein: nichts ergänzen
+  const fest = widerspruch ? {} : { klasse: gleich(e => hauptklasse(e.klasse)), vg: gleich(e => e.vg), benennung: gleich(e => e.name) };
+  return { liste, eintraege, eintrag, gruende: G, moeglich, fest, fundstelle: [...new Set(inFrage.map(e => e.fundstelle).filter(Boolean))].join("; ") };
 }
+/** Bezeichnung der Quelle einer Ergänzung */
+export const listenName = s => `${VERKEHR[s.liste.vorschrift].kurz} ${s.liste.ausgabe}${s.liste.vorschrift === "ADR" ? ", Tabelle A" : ", Stoffliste"}`;
 
 /** Vollständige Prüfung. ctx: {listen, gj:{von,bis}, duplikate:Map(id→Nr.)} */
 export function pruefe(p, ctx) {
@@ -83,12 +90,19 @@ export function pruefe(p, ctx) {
   // wirksame Klasse: Beleg/Eingabe, sonst Eintrag der Stoffliste. Nie von einer Vorschrift auf eine andere übertragen.
   const hk = hauptklasse(p.klasse);
   const klasseJe = {};
-  for (const m of p.verkehr || []) klasseJe[m] = (st[m].eintrag && hauptklasse(st[m].eintrag.klasse)) || hk;
+  for (const m of p.verkehr || []) klasseJe[m] = (st[m].eintrag && hauptklasse(st[m].eintrag.klasse)) || st[m].fest?.klasse || hk;
   const offenKl = (p.verkehr || []).filter(m => !klasseJe[m]);
   if (p.klasse && !hk) g("klasse_unlesbar", `Klasse „${p.klasse}“ ist keine Klasse nach 2.1.1.1 ADR`, true);
   else if (offenKl.length) g("klasse_fehlt", `Klasse nicht belegt (${offenKl.map(m => VERKEHR[m].kurz).join(", ")}) – ${NN}`, true);
   const klasse = hk || (p.verkehr || []).map(m => klasseJe[m]).find(Boolean) || "";
   if (new Set(Object.values(klasseJe).filter(Boolean)).size > 1) g("klasse_modi", "Die Klasse unterscheidet sich zwischen den Verkehrsträgern");
+  // Fehlende Angaben aus der Stoffliste ergänzen. Die Position selbst bleibt unverändert, die Herkunft wird mitgeführt.
+  const ergaenzt = {};
+  for (const f of ["klasse", "vg", "benennung"]) {
+    if (p[f] || (p.hinweise || []).some(h => h.code === "unlesbar:" + f)) continue; // unlesbare Belegangabe nicht überdecken
+    const m = (p.verkehr || []).find(m => st[m].fest?.[f]);
+    if (m) ergaenzt[f] = { wert: st[m].fest[f], quelle: listenName(st[m]), fundstelle: st[m].fundstelle };
+  }
   // Menge
   const t = tonnen(p), e = EINHEITEN[p.einheit];
   if (!p.menge) g("menge", "Menge fehlt oder ist nicht lesbar", true);
@@ -97,7 +111,7 @@ export function pruefe(p, ctx) {
   if (e?.volumen !== undefined && !p.dichte) g("dichte", `Menge in ${p.einheit} ohne belegte Dichte – ${NN}`, true);
   if (e?.volumen !== undefined && p.dichte && klasse === "2") g("gas_liter", "Gase: Literangabe kann der Fassungsraum des Gefäßes sein – Masse prüfen");
   if (!p.mengenart) g("mengenart", "Nicht belegt, ob netto, brutto oder Nettoexplosivstoffmasse");
-  if (!p.benennung) g("benennung", "Benennung fehlt");
+  if (!p.benennung && !ergaenzt.benennung) g("benennung", "Benennung fehlt");
   if (p.art === "1136" && !(p.verkehr || []).includes("ADR")) g("art_1136", "1.1.3.6 ADR ohne Verkehrsträger Straße");
   if (ctx.duplikate?.has(p.id)) g("duplikat", `Möglicher doppelter Beleg (wie Nr. ${ctx.duplikate.get(p.id)})`);
   for (const h of p.hinweise || []) g(h.code, h.text, !!h.hart);
@@ -106,8 +120,7 @@ export function pruefe(p, ctx) {
   const hart = G.some(x => x.hart);
   const bestaetigt = !!b && !hart && b.fp === fp && G.every(x => b.codes.includes(x.code));
   const geprueft = !G.length || bestaetigt;
-  const erstMitEintrag = (p.verkehr || []).map(m => st[m].eintrag).find(Boolean);
-  return { gruende: G, hart, status: geprueft ? "geprueft" : "offen", bestaetigt: bestaetigt && G.length > 0, t, klasse, klasseJe, vg: p.vg || erstMitEintrag?.vg || "", stoffe: st, fp };
+  return { gruende: G, hart, status: geprueft ? "geprueft" : "offen", bestaetigt: bestaetigt && G.length > 0, t, klasse, klasseJe, vg: p.vg || ergaenzt.vg?.wert || "", benennung: p.benennung || ergaenzt.benennung?.wert || "", ergaenzt, stoffe: st, fp };
 }
 function fingerabdruck(p, st) {
   return JSON.stringify([p.datum, p.richtung, p.verkehr, p.un, p.klasse, p.vg, p.menge, p.einheit, p.mengenart, p.dichte, p.art,
