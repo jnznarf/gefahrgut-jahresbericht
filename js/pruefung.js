@@ -86,13 +86,14 @@ export const listenName = s => `${VERKEHR[s.liste.vorschrift].kurz} ${s.liste.au
 export function jahreslisten(pos) {
   const m = new Map();
   for (const p of pos) if (p.quelle?.zeile) { const k = p.quelle.belegId || "", hat = p.herkunft?.datum === "Beleg" || (p.hinweise || []).some(h => h.code === "unlesbar:datum"); m.set(k, (m.get(k) ?? true) && !hat); }
-  return p => !p.datum && !!p.quelle?.zeile && m.get(p.quelle.belegId || "") === true;
+  return p => !p.datum && !!p.quelle?.zeile && !p.quelle.einzelbeleg && m.get(p.quelle.belegId || "") === true;
 }
 /** Vollständige Prüfung. ctx: {listen, gj:{von,bis}, duplikate:Map(id→Nr.)} */
 export function pruefe(p, ctx) {
   const G = []; const g = (code, text, hart = false) => G.push({ code, text, hart });
   const st = {}, info = [], zeitraum = !!ctx.gj && !!ctx.jahresliste?.(p);
   for (const m of p.verkehr || []) { st[m] = stoff(p, m, ctx.listen, zeitraum ? ctx.gj : null); info.push(...(st[m].info || [])); }
+  if (p.quelle?.datumsart && p.datum) info.push(`Beförderungsdatum aus dem ${p.quelle.datumsart} übernommen`);
   if (zeitraum) info.push(`Jahresliste ohne Einzeldatum: Geschäftsjahr ${ctx.gj.name}`);
   else if (!p.datum) g("datum", "Beförderungsdatum fehlt oder ist nicht lesbar", true);
   else if (ctx.gj && (p.datum < ctx.gj.von || p.datum > ctx.gj.bis)) g("gj", `Datum ${datumDe(p.datum)} liegt außerhalb des Geschäftsjahres`, true);

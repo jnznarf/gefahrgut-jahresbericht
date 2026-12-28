@@ -48,7 +48,7 @@ export const FELDER = {
   richtung: ["versendet/empfangen", /richtung|versendet|ein-?\/?aus|bewegung/i],
   verkehr: ["Verkehrsträger", /verkehrsträger|vorschrift|transportart|mode/i],
   un: ["UN-Nummer", /^un\b|un-?\s?(nr|nummer|no)|stoffnummer/i],
-  benennung: ["Benennung", /benennung|bezeichnung|stoffname|proper shipping|produkt|artikel/i],
+  benennung: ["Benennung", /benennung|bezeichnung|stoffname|proper shipping|produkt|artikel(?!-?\s?(nr|nummer|no\b))/i],
   klasse: ["Klasse", /^(gefahr(gut|en)?-?)?klasse|^class/i],
   vg: ["Verpackungsgruppe", /verpackungsgruppe|^vg$|^pg$|packing group/i],
   menge: ["Menge", /^menge|^masse|gewicht|quantity|^netto|^brutto|nettomasse|bruttomasse/i],
@@ -64,9 +64,11 @@ export const LISTENFELDER = {
   vg: ["Verpackungsgruppe", /verpackungsgruppe|^vg$|^pg$|packing/i], bk: ["Beförderungskategorie", /beförderungskategorie|^bk$/i],
   hinweis: ["Hinweis", /hinweis|bemerkung/i], fundstelle: ["Fundstelle", /fundstelle|quelle|seite/i]
 };
+/** Bei der Menge geht „Nettogewicht (kg)“ vor „Menge“, das oft eine Stückzahl ist */
 export function rateZuordnung(kopf, felder) {
   const z = {}, frei = new Set(kopf.keys());
-  for (const [f, [, re]] of Object.entries(felder)) { const i = [...frei].find(i => re.test(String(kopf[i]).trim())); if (i !== undefined) { z[f] = i; frei.delete(i); } }
+  for (const [f, [, re]] of Object.entries(felder)) { const t = [...frei].filter(i => re.test(String(kopf[i]).trim())), wert = i => (mengenartAusKopf(kopf[i]) === "netto" ? 2 : 0) + (einheitAusKopf(kopf[i]) ? 1 : 0);
+    const i = f === "menge" ? t.sort((a, b) => wert(b) - wert(a) || a - b)[0] : t[0]; if (i !== undefined) { z[f] = i; frei.delete(i); } }
   return z;
 }
 export function rateKopfzeile(zeilen, felder) {

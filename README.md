@@ -7,6 +7,7 @@ Statische Dateien ohne Build-Schritt. Bereitstellung über GitHub Pages aus dem 
 
 ## Grundsätze
 - Nur Daten aus Belegen, importierten Stofflisten oder Eingaben. Nicht Belegbares ist gelb („kann ich nicht nachschlagen – bitte prüfen“) und zählt erst nach Bestätigung.
+- PDF mit Textebene liest `js/pdf.js` auf dem Gerät. Nur Scans und Fotos gehen nach Bestätigung an die KI.
 - Die KI schreibt nur ab. Gerechnet wird in `js/dezimal.js`, `js/pruefung.js`, `js/auswertung.js` mit exakter Dezimalrechnung.
 - Der API-Schlüssel liegt getrennt im Browser und ist nie in Sicherung oder Export.
 - Stofflisten, Regelwerke, Belege und Sicherungen gehören nicht in dieses Repository.

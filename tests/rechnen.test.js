@@ -108,3 +108,22 @@ test("Einheit und Mengenart aus der Spaltenüberschrift", async () => {
   assert.deepEqual(["Menge (kg)", "Nettogewicht in t", "Menge [l]", "Gewicht kg", "Menge", "Nettogewicht", "Gesamt"].map(h), ["kg", "t", "l", "kg", "", "", ""]);
   assert.deepEqual(["Nettogewicht", "Brutto kg", "Netto/Brutto", "Menge"].map(m), ["netto", "brutto", "", ""]);
 });
+test("PDF: Tabelle, Fließtext und Unklares", async () => {
+  const { zeilenAus, tabelleAus, unAngaben, mengeAus, trenneZelle } = await import("../js/pdf.js");
+  const seite = (z, n = 1, scan = false) => ({ seite: n, scan, zeilen: zeilenAus(z.flatMap((l, y) => l.map(([x, t, w]) => ({ t, x, y: 20 + y * 12, w: w || t.length * 5, h: 9 })))) }), kopf = [[10, "UN-Nr."], [60, "Benennung"], [250, "Klasse"], [300, "VG"], [330, "Nettogewicht (kg)"]];
+  const werte = r => r.blatt.zeilen.slice(1).map(z => z.werte.map(w => w || "").join(";"));
+  let r = tabelleAus([seite([kopf, [[10, "9901"], [60, "STOFF EINS"], [265, "3"], [302, "II"], [380, "1.000,5"]], [[60, "mit Zusatz"]], [[10, "9902"], [60, "STOFF ZWEI"], [265, "8"], [302, "III"], [390, "20,0"]], [[60, "Gesamt"], [380, "1.020,5"]]]), seite([[[10, "9903"], [60, "STOFF DREI"], [265, "2"], [390, "5,5"]]], 2)]);
+  assert.deepEqual(werte(r), ["9901;STOFF EINS mit Zusatz;3;II;1.000,5", "9902;STOFF ZWEI;8;III;20,0", "9903;STOFF DREI;2;;5,5"]); assert.equal(r.format, "de"); assert.ok(r.lesbar); assert.equal(r.blatt.zeilen[3].seite, 2); assert.ok(r.blatt.zeilen.slice(1).every(z => !z.hinweise.length));
+  // verschmolzene Zellen: eindeutig → getrennt, sonst Hinweis
+  r = tabelleAus([seite([kopf, [[35, "9901 STOFF EINS", 90], [265, "3"], [302, "II"], [390, "7,5"]], [[60, "STOFF X 3 b II", 260], [390, "9,5"]]])]);
+  assert.equal(werte(r)[0], "9901;STOFF EINS;3;II;7,5"); assert.equal(r.blatt.zeilen[1].hinweise.length, 0);
+  assert.deepEqual(trenneZelle("9901 STOFF 3 II", ["un", "benennung", "klasse", "vg"]), ["9901", "STOFF", "3", "II"]); assert.equal(trenneZelle("STOFF ABC", ["benennung", undefined]), null);
+  // Fließtext nach 5.4.1.1.1
+  assert.deepEqual(unAngaben("UN 9901 STOFF, N.A.G. (A, B), 6.1 (3), II, (D/E)").map(({ un, benennung, klasse, vg }) => [un, benennung, klasse, vg]), [["9901", "STOFF, N.A.G. (A, B)", "6.1 (3)", "II"]]);
+  assert.equal(unAngaben("UN 9901 LÖSUNG, 3 % Säure")[0].klasse, "");
+  assert.equal(mengeAus("200 kg netto 220 kg brutto").menge, "200 kg"); assert.deepEqual(mengeAus("netto 200 kg brutto 220 kg"), { menge: "200 kg", mengenart: "netto", unsicher: false }); assert.ok(mengeAus("100 l 118 kg").mehrere); assert.ok(mengeAus("4 Kanister 80 kg").unsicher); assert.ok(mengeAus("4 x 20 kg netto").unsicher); assert.equal(mengeAus("(D/E) 80 kg").unsicher, false);
+  r = tabelleAus([seite([[[10, "Lieferschein Nr. 123456"]], [[10, "Versanddatum 03.02.2025"]], [[10, "Absender: Muster GmbH"]], [[10, "UN 9901 STOFF, 3, II, (D/E), 50 kg netto"]], [[10, "Beförderung nach 1.1.3.6 ADR"]]])]); const z = r.blatt.zeilen[1];
+  assert.deepEqual([z.kopf.belegnr, z.kopf.datum, z.kopf.absender, z.kopf.art], ["123456", "2025-02-03", "Muster GmbH", "1.1.3.6"]); assert.ok(z.einzelbeleg);
+  // zwei verschiedene Datumsangaben: keine wählen; UN-Nummer ohne Position wird gemeldet; Bildseite gemeldet
+  r = tabelleAus([seite([[[10, "Versanddatum 03.02.2025"]], [[10, "Lieferdatum 05.02.2025"]], kopf, [[10, "9901"], [60, "STOFF"], [265, "3"], [302, "II"], [390, "1,5"]], [[10, "UN 9904 siehe Anlage"]]]), seite([], 2)]); assert.equal(r.blatt.zeilen[1].kopf.datum, ""); assert.ok(r.blatt.zeilen[1].kopf.datumMehrfach); assert.match(r.warnungen.join(), /Seite 2/);
+});

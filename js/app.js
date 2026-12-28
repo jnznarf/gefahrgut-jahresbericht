@@ -9,7 +9,7 @@ import { alleDiagramme, alsPng } from "./diagramme.js";
 import * as ber from "./bericht.js";
 import { herunterladen, dateiname, pdfOeffnen } from "./laden.js";
 
-export const APP_VERSION = "1.2.0";
+export const APP_VERSION = "1.3.0";
 const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const S = { kunden: [], berichte: [], positionen: [], belege: [], stofflisten: [], profile: [], wissen: [], einst: { id: "app" }, kundeId: "", jahr: new Date().getFullYear() - 1, filter: "offen", suche: "", menge: 150, wahl: new Set(), entwurf: null, vorgabe: { richtung: "", verkehr: [], mengenart: "", einheit: "" } };
 const kunde = () => S.kunden.find(k => k.id === S.kundeId);
@@ -99,8 +99,8 @@ async function importS() {
   if (S.entwurf) return entwurfS();
   const eigene = S.belege.filter(b => b.kundeId === S.kundeId && b.jahr === S.jahr).sort((a, b) => b.zeit.localeCompare(a.zeit)), n = id => S.positionen.filter(p => p.quelle?.belegId === id).length;
   return `<h1>Belege importieren</h1><div class="karte"><h2>Vorgaben für fehlende Angaben</h2><p class="klein leise">Nur ausfüllen, wenn es für alle Belege dieses Imports zutrifft. Die App verwendet eine Vorgabe nur dort, wo der Beleg nichts angibt.</p>${vorgabeFelder(S.vorgabe)}</div>
-  <div class="karte"><h2>Dateien auswählen</h2><div class="reihe mitte"><label class="knopf p">Excel oder CSV<input type="file" data-c="tabelle" accept=".xlsx,.xlsm,.csv,.txt" hidden></label><label class="knopf p">PDF oder Fotos (KI)<input type="file" data-c="kiDateien" accept="application/pdf,image/*" multiple hidden></label><button data-a="posNeu">Position von Hand</button></div>
-  <p class="klein leise">Excel und CSV bleiben auf dem Gerät. PDF und Fotos werden zum Auslesen an Anthropic übertragen, dafür brauchen Sie einen <a href="#einstellungen">API-Schlüssel</a> und Internet.</p><div id="fortschritt"></div></div>
+  <div class="karte"><h2>Dateien auswählen</h2><div class="reihe mitte"><label class="knopf p">Excel oder CSV<input type="file" data-c="tabelle" accept=".xlsx,.xlsm,.csv,.txt" hidden></label><label class="knopf p">PDF<input type="file" data-c="pdfDateien" accept="application/pdf,.pdf" multiple hidden></label><label class="knopf">Fotos (KI)<input type="file" data-c="kiDateien" accept="image/*" multiple hidden></label><button data-a="posNeu">Position von Hand</button></div>
+  <p class="klein leise">Excel, CSV und PDF mit Text werden auf dem Gerät gelesen, auch offline. Nur eingescannte PDF und Fotos brauchen die KI: Sie werden erst nach Ihrem Tippen an Anthropic übertragen, dafür brauchen Sie einen <a href="#einstellungen">API-Schlüssel</a> und Internet.</p><div id="fortschritt"></div></div>
   <div class="karte"><h2>Importierte Belege</h2>${eigene.length ? `<ul class="liste">${eigene.map(b => `<li><span>${esc(b.name)}<br><small class="leise">${new Date(b.zeit).toLocaleString("de-DE")} · ${n(b.id)} Positionen${b.info ? " · " + esc(b.info) : ""}</small></span><button data-a="belegWeg" data-id="${b.id}" class="gef">Löschen</button></li>`).join("")}</ul>` : "<p>Für dieses Geschäftsjahr sind noch keine Belege importiert.</p>"}</div>`;
 }
 const pruefsumme = async buf => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -116,17 +116,50 @@ async function tabelleGewaehlt(file) {
   const blaetter = await tab.leseTabelle(buf, file.name); if (!blaetter.length) throw new Error("Die Datei enthält keine Daten.");
   S.entwurf = { art: "belege", name: file.name, typ: file.type, buf, hash, blaetter, blatt: 0, format: "de" }; setzeKopf(S.entwurf, tab.FELDER); await zeige(true);
 }
+const istPdf = f => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+/** PDF auf dem Gerät lesen: eine Datei mit Vorschau, mehrere direkt. Nicht lesbare Dateien werden für die KI angeboten, nie von selbst gesendet. */
+async function pdfGewaehlt(files) {
+  const { lesePdf } = await import("./pdf.js"), zeigeF = t => { const f = $("#fortschritt"); if (f) f.innerHTML = t; }, ziel = [S.kundeId, S.jahr], probleme = [], ki = []; let summe = 0;
+  for (const [i, file] of files.entries()) try {
+    if (!istPdf(file)) throw new Error("keine PDF-Datei");
+    const pre = `<strong>${i + 1} von ${files.length}:</strong> ${esc(file.name)} – `; zeigeF(`<p>${pre}wird gelesen …</p>`);
+    const buf = await file.arrayBuffer(), hash = await pruefsumme(buf); if (!await schonDa(hash, file.name)) continue;
+    const r = await lesePdf(buf, t => zeigeF(`<p>${pre}${esc(t)}</p>`));
+    if (S.kundeId !== ziel[0] || S.jahr !== ziel[1]) throw new Error("Kunde oder Jahr wurde gewechselt. Bitte erneut importieren.");
+    if (!r.lesbar) { ki.push(file); probleme.push(`${file.name}: ${r.nurScan ? "eingescannt, enthält keinen lesbaren Text" : "keine Gefahrgutposition eindeutig erkannt"}.`); continue; }
+    const e = { art: "belege", pdf: true, name: file.name, file, buf, hash, blaetter: [r.blatt], blatt: 0, format: r.format, warnungen: r.warnungen, weg: r.weg }; setzeKopf(e, tab.FELDER, 0);
+    if (files.length === 1) { S.entwurf = e; await zeige(true); return; }
+    summe += await entwurfSpeichern(e); probleme.push(...r.warnungen.map(w => `${file.name}, ${w}`)); if (r.weg.length) probleme.push(`${file.name}: ${r.weg.length} Zeilen ohne UN-Nummer übersprungen (${r.weg.slice(0, 2).join("; ").slice(0, 160)}).`);
+  } catch (e) { console.error(e); probleme.push(`${file.name}: ${e.message}`); }
+  S.kiDateien = ki; await zeige(); const offen = aw().offen.length;
+  zeigeF(`${summe ? `<p class="gut">${summe} Positionen übernommen und automatisch geprüft, insgesamt offen: ${offen}. <a href="#pruefen">Zu den Positionen</a></p>` : ""}${probleme.length ? `<div class="hin">${probleme.map(esc).join("<br>")}${ki.length ? `<div class="reihe" style="margin:10px 0 0"><button class="p" data-a="kiRest">${ki.length === 1 ? "Diese Datei" : `Diese ${ki.length} Dateien`} mit KI auslesen</button></div>` : ""}</div>` : ""}`);
+}
 function setzeKopf(e, felder, kopf) { const z = e.blaetter[e.blatt].zeilen; e.kopf = kopf ?? tab.rateKopfzeile(z, felder); e.zuordnung = tab.rateZuordnung(z[e.kopf].werte, felder); }
+async function entwurfSpeichern(e) {
+  const id = db.neueId(), p = entwurfPositionen(e), typ = e.pdf ? "application/pdf" : "tabelle", k = e.blaetter[e.blatt].zeilen[e.kopf];
+  await uebernehme({ id, kundeId: S.kundeId, jahr: S.jahr, name: e.name, typ, hash: e.hash, zeit: new Date().toISOString(), ...(e.pdf ? { info: ["auf dem Gerät gelesen", ...e.warnungen].join(" · ") } : { kopfZeile: k.nr }) }, { id, typ, daten: e.buf }, p); return p.length;
+}
 const entwurfZeilen = e => e.blaetter[e.blatt].zeilen.slice(e.kopf + 1);
+/** Angaben aus dem Kopf der PDF-Seite, soweit die Zeile selbst nichts nennt */
+function pdfErgaenzen(p, z) {
+  const k = z.kopf, H = p.hinweise, frei = f => p.herkunft[f] !== "Beleg" && !H.some(h => h.code === "unlesbar:" + f), aus = `Beleg (Kopf Seite ${z.seite})`;
+  Object.assign(p.quelle, { seite: z.seite, zitat: z.text, absender: k.absender, empfaenger: k.empfaenger, einzelbeleg: z.einzelbeleg });
+  if (frei("datum")) { if (k.datum) { p.datum = k.datum; p.herkunft.datum = aus; p.quelle.datumsart = k.datumsart; } else if (k.datumMehrfach) H.push({ code: "unlesbar:datum", text: "Mehrere verschiedene Datumsangaben auf der Seite – Beförderungsdatum bitte wählen" }); }
+  if (frei("belegnr") && k.belegnr) { p.belegnr = k.belegnr; p.herkunft.belegnr = aus; }
+  if (frei("richtung")) { const r = ki.richtungAus(kunde(), k.absender, k.empfaenger); if (r) { p.richtung = r; p.herkunft.richtung = `Beleg (Name des Kunden bei ${r === "versendet" ? "Absender" : "Empfänger"})`; } }
+  if (p.herkunft.art !== "Beleg" && k.art) H.push({ code: "art_seite", text: `Die Seite nennt „${k.art}“ – Beförderungsart bitte prüfen` });
+  if (z.scan) H.push({ code: "scan", text: "Text stammt aus der Texterkennung eines Scans – bitte mit dem Beleg vergleichen" });
+  H.push(...z.hinweise);
+}
 function entwurfPositionen(e) {
   const mk = e.zuordnung.menge === undefined ? "" : e.blaetter[e.blatt].zeilen[e.kopf].werte[e.zuordnung.menge], kopfE = tab.einheitAusKopf(mk), kopfM = tab.mengenartAusKopf(mk);
   return entwurfZeilen(e).map(z => { const r = {}; for (const [f, i] of Object.entries(e.zuordnung)) r[f] = z.werte[i];
-    const p = tab.ausRohwerten(r, S.vorgabe, e.format); for (const [f, w] of [["einheit", kopfE], ["mengenart", kopfM]]) if (w && !(f === "einheit" && p.einheitRoh) && (!p[f] || p.herkunft[f] !== "Beleg") && !p.hinweise.some(h => h.code === "unlesbar:" + f)) { p[f] = w; p.herkunft[f] = "Beleg"; }
-    p.quelle = { zeile: z.nr, blatt: e.blaetter[e.blatt].name === "CSV" ? "" : e.blaetter[e.blatt].name }; return p; }).filter(p => p.un || p.menge || p.hinweise.some(h => /:(un|menge)$/.test(h.code)));
+    const p = tab.ausRohwerten(r, S.vorgabe, e.format); for (const [f, w] of [["einheit", kopfE], ["mengenart", kopfM]]) if (w && (!p[f] || p.herkunft[f] !== "Beleg") && !p.hinweise.some(h => h.code === "unlesbar:" + f)) { p[f] = w; p.herkunft[f] = "Beleg"; if (f === "einheit") p.einheitRoh = ""; }
+    p.quelle = { zeile: z.nr, blatt: e.pdf || e.blaetter[e.blatt].name === "CSV" ? "" : e.blaetter[e.blatt].name }; if (e.pdf) pdfErgaenzen(p, z); return p; }).filter(p => p.un || p.menge || p.hinweise.some(h => /:(un|menge)$/.test(h.code)));
 }
 function zuordnungS(e, felder) {
   const b = e.blaetter[e.blatt], kopf = b.zeilen[e.kopf].werte, sp = Object.fromEntries(kopf.map((k, i) => [i, `${i + 1}: ${tab.anzeige(k).replace(/\s+/g, " ").slice(0, 40) || "(ohne Titel)"}`]));
-  return `<div class="reihe">${Sel("blatt", "Tabellenblatt", Object.fromEntries(e.blaetter.map((x, i) => [i, x.name])), e.blatt, undefined, "data-e")}${Sel("kopf", "Überschriften stehen in Zeile", Object.fromEntries(b.zeilen.slice(0, 20).map((z, i) => [i, `Zeile ${z.nr}: ${z.werte.map(tab.anzeige).filter(Boolean).slice(0, 4).join(" | ").slice(0, 50)}`])), e.kopf, undefined, "data-e")}</div>
+  return `${e.pdf ? `<p class="klein leise">Aus dem PDF gelesene Spalten. Bitte nur ändern, wenn etwas falsch zugeordnet ist.</p>` : ""}<div class="reihe"${e.pdf ? " hidden" : ""}>${Sel("blatt", "Tabellenblatt", Object.fromEntries(e.blaetter.map((x, i) => [i, x.name])), e.blatt, undefined, "data-e")}${Sel("kopf", "Überschriften stehen in Zeile", Object.fromEntries(b.zeilen.slice(0, 20).map((z, i) => [i, `Zeile ${z.nr}: ${z.werte.map(tab.anzeige).filter(Boolean).slice(0, 4).join(" | ").slice(0, 50)}`])), e.kopf, undefined, "data-e")}</div>
   <div class="raster">${Object.entries(felder).map(([f, [t]]) => Sel("z:" + f, t, sp, e.zuordnung[f], "– nicht vorhanden –", "data-e")).join("")}</div>`;
 }
 const FEHLT = { richtung: "versendet/empfangen", einheit: "Einheit", mengenart: "netto/brutto", verkehr: "Verkehrsträger" };
@@ -134,12 +167,12 @@ const leerFeld = (p, f) => !p[f]?.length && !(f === "einheit" && p.einheitRoh) &
 const fehltHinweis = p => { const f = Object.keys(FEHLT).map(f => [f, p.filter(x => leerFeld(x, f)).length]).filter(x => x[1]); return f.length ? `<div class="hin"><strong>Das steht nicht in der Datei:</strong> ${f.map(([k, n]) => `${FEHLT[k]} (${n} Zeilen)`).join(", ")}. Bitte oben unter „Vorgaben“ einmal für die ganze Datei festlegen, dann läuft die Prüfung automatisch durch.</div>` : ""; };
 function entwurfS() {
   const e = S.entwurf, p = entwurfPositionen(e), gj = geschaeftsjahr(kunde(), S.jahr), jl = jahreslisten(p), g = p.map(p => ({ p, e: pruefe(p, { listen: S.stofflisten, gj, jahresliste: jl }) })), nOk = g.filter(x => x.e.status === "geprueft").length, nErg = f => g.filter(x => x.e.ergaenzt[f]).length, nG = c => g.filter(x => x.e.gruende.some(y => y.code.startsWith(c))).length, un = e.zuordnung.un !== undefined;
-  return `<h1>Spalten zuordnen: ${esc(e.name)}</h1><div class="karte">${zuordnungS(e, tab.FELDER)}<div class="reihe" style="margin-top:12px">${Sel("format", "Zahlen im Text sind geschrieben als", { de: "Deutsch: 1.234,567", en: "Englisch: 1,234.567" }, e.format, undefined, "data-e")}</div></div>
+  return `<h1>Spalten zuordnen: ${esc(e.name)}</h1><div class="karte">${zuordnungS(e, tab.FELDER)}<div class="reihe" style="margin-top:12px">${Sel("format", "Zahlen im Text sind geschrieben als", { ...(e.pdf ? { auto: "nicht eindeutig – mehrdeutige Zahlen bleiben offen" } : {}), de: "Deutsch: 1.234,567", en: "Englisch: 1,234.567" }, e.format, undefined, "data-e")}</div></div>
   <div class="karte"><h2>Vorgaben für fehlende Angaben</h2>${vorgabeFelder(S.vorgabe)}</div>
-  <div class="karte"><h2>Vorschau</h2><p>${p.length} Positionen erkannt, ${entwurfZeilen(e).length - p.length} Zeilen ohne UN-Nummer und Menge werden übersprungen.</p>
+  <div class="karte"><h2>Vorschau</h2><p>${p.length} Positionen erkannt, ${entwurfZeilen(e).length - p.length} Zeilen ohne UN-Nummer und Menge werden übersprungen.</p>${e.warnungen?.length ? `<div class="hin">${e.warnungen.map(esc).join("<br>")}</div>` : ""}${e.weg?.length ? `<details><summary>${e.weg.length} Zeilen mit Zahlen, aber ohne UN-Nummer übersprungen</summary><p class="klein">${e.weg.slice(0, 100).map(esc).join("<br>")}</p></details>` : ""}
   <p><strong>${nOk} von ${p.length} Positionen sind vollständig und automatisch geprüft.</strong>${p.length && jl(p[0]) ? ` Die Datei enthält kein Datum. Sie wird als Jahresliste dem Geschäftsjahr ${gj.name} zugeordnet.` : ""}</p>${fehltHinweis(p)}
-  <p id="abgleich"><strong>Abgleich mit der Stoffliste:</strong> ergänzt werden ${nErg("klasse")} × Klasse, ${nErg("vg")} × Verpackungsgruppe, ${nErg("benennung")} × Benennung. ${[["mehrere", "mit Einträgen verschiedener Klassen oder Sonderhinweisen (Auswahl nötig)"], ["klasse_abweichend", "mit abweichender Klasse"], ["vg_abweichend", "mit abweichender Verpackungsgruppe"], ["un_unbekannt", "mit unbekannter UN-Nummer"], ["keine_liste", "ohne passende Stoffliste"]].map(([c, t]) => [nG(c), t]).filter(x => x[0]).map(([n, t]) => `<mark>${n} ${t}</mark>`).join(" ")}</p><div class="scroll"><table class="daten klein"><thead><tr><th>Zeile</th><th>Datum</th><th>Beleg</th><th>Richtung</th><th>Verkehr</th><th>UN / Benennung</th><th>Klasse</th><th>VG</th><th class="r">Menge</th><th>Art</th><th>Hinweise</th></tr></thead><tbody>${g.slice(0, 20).map(({ p: x, e }) => `<tr><td>${x.quelle.zeile}</td><td>${datumDe(x.datum)}</td><td>${esc(x.belegnr)}</td><td>${x.richtung}</td><td>${x.verkehr.join(", ")}</td><td>${x.un}<br><small>${mitErg(x, e, "benennung")}</small></td><td>${mitErg(x, e, "klasse")}</td><td>${mitErg(x, e, "vg")}</td><td class="r">${x.menge ? Dez.von(x.menge).deVoll() : ""} ${esc(x.einheit || x.einheitRoh)}</td><td>${ARTEN[x.art]}</td><td>${e.gruende.map(h => `<mark>${esc(h.text)}</mark>`).join(" ")}</td></tr>`).join("")}</tbody></table></div>
-  ${un ? "" : `<div class="hin">Bitte die Spalte mit der UN-Nummer zuordnen.</div>`}<div class="reihe mitte"><button class="p" data-a="entwurfOk"${un && p.length ? "" : " disabled"}>${p.length} Positionen übernehmen</button><button data-a="entwurfAb">Abbrechen</button></div></div>`;
+  <p id="abgleich"><strong>Abgleich mit der Stoffliste:</strong> ergänzt werden ${nErg("klasse")} × Klasse, ${nErg("vg")} × Verpackungsgruppe, ${nErg("benennung")} × Benennung. ${[["mehrere", "mit Einträgen verschiedener Klassen oder Sonderhinweisen (Auswahl nötig)"], ["klasse_abweichend", "mit abweichender Klasse"], ["vg_abweichend", "mit abweichender Verpackungsgruppe"], ["un_unbekannt", "mit unbekannter UN-Nummer"], ["keine_liste", "ohne passende Stoffliste"]].map(([c, t]) => [nG(c), t]).filter(x => x[0]).map(([n, t]) => `<mark>${n} ${t}</mark>`).join(" ")}</p><div class="scroll"><table class="daten klein"><thead><tr><th>Zeile</th><th>Datum</th><th>Beleg</th><th>Richtung</th><th>Verkehr</th><th>UN / Benennung</th><th>Klasse</th><th>VG</th><th class="r">Menge</th><th>Art</th><th>Hinweise</th></tr></thead><tbody>${g.slice(0, 20).map(({ p: x, e }) => `<tr><td>${x.quelle.seite ? `S. ${x.quelle.seite}, ` : ""}${x.quelle.zeile}</td><td>${datumDe(x.datum)}</td><td>${esc(x.belegnr)}</td><td>${x.richtung}</td><td>${x.verkehr.join(", ")}</td><td>${x.un}<br><small>${mitErg(x, e, "benennung")}</small></td><td>${mitErg(x, e, "klasse")}</td><td>${mitErg(x, e, "vg")}</td><td class="r">${x.menge ? Dez.von(x.menge).deVoll() : ""} ${esc(x.einheit || x.einheitRoh)}</td><td>${ARTEN[x.art]}</td><td>${e.gruende.map(h => `<mark>${esc(h.text)}</mark>`).join(" ")}</td></tr>`).join("")}</tbody></table></div>
+  ${un ? "" : `<div class="hin">Bitte die Spalte mit der UN-Nummer zuordnen.</div>`}<div class="reihe mitte"><button class="p" data-a="entwurfOk"${un && p.length ? "" : " disabled"}>${p.length} Positionen übernehmen</button><button data-a="entwurfAb">Abbrechen</button>${e.pdf ? `<button data-a="kiStatt">Stattdessen mit KI auslesen</button>` : ""}</div></div>`;
 }
 async function kiStart(files) {
   const g = await db.hole("geheim", "api"); if (!g?.schluessel) { melde("Bitte zuerst den API-Schlüssel in den Einstellungen hinterlegen.", true); location.hash = "einstellungen"; return; }
@@ -354,7 +387,9 @@ const A = {
   kundeNeu: () => kundeDialog({}), kundeEdit: d => kundeDialog(S.kunden.find(k => k.id === d.id)),
   kundeWeg: async d => { const k = kunde(), p = S.positionen.filter(x => x.kundeId === d.id), b = S.belege.filter(x => x.kundeId === d.id), r = S.berichte.filter(x => x.id.startsWith(d.id + ":")); if (!await frage(`„${k.name}“ mit allen Geschäftsjahren, ${b.length} Belegen, ${p.length} Positionen und ${r.length} Berichten endgültig löschen?`, "Endgültig löschen", true)) return; await db.gemeinsam([{ store: "kunden", del: [d.id] }, { store: "positionen", del: p.map(x => x.id) }, { store: "belege", del: b.map(x => x.id) }, { store: "dateien", del: b.map(x => x.id) }, { store: "berichte", del: r.map(x => x.id) }]); S.kundeId = ""; await ladeAlles(); await zeige(true); },
   entwurfAb: () => { S.entwurf = null; return zeige(true); },
-  entwurfOk: async () => { const e = S.entwurf, id = db.neueId(), p = entwurfPositionen(e); await uebernehme({ id, kundeId: S.kundeId, jahr: S.jahr, name: e.name, typ: "tabelle", hash: e.hash, zeit: new Date().toISOString(), kopfZeile: e.blaetter[e.blatt].zeilen[e.kopf].nr }, { id, typ: "tabelle", daten: e.buf }, p); S.entwurf = null; S.filter = "offen"; if (!aw().offen.length) S.filter = "alle"; melde(`${p.length} Positionen übernommen.`); location.hash = "pruefen"; },
+  entwurfOk: async () => { const n = await entwurfSpeichern(S.entwurf); S.entwurf = null; S.filter = "offen"; if (!aw().offen.length) S.filter = "alle"; melde(`${n} Positionen übernommen.`); location.hash = "pruefen"; },
+  kiStatt: async () => { const f = S.entwurf.file; S.entwurf = null; await zeige(true); await kiStart([f]); },
+  kiRest: async () => { const f = S.kiDateien || []; S.kiDateien = []; await kiStart(f); },
   belegWeg: async d => { const b = S.belege.find(x => x.id === d.id), p = S.positionen.filter(x => x.quelle?.belegId === d.id); if (!await frage(`„${b.name}“ und die zugehörigen ${p.length} Positionen löschen?`, "Löschen", true)) return; await db.gemeinsam([{ store: "belege", del: [d.id] }, { store: "dateien", del: [d.id] }, { store: "positionen", del: p.map(x => x.id) }]); S.belege = S.belege.filter(x => x !== b); S.positionen = S.positionen.filter(x => !p.includes(x)); neu(); await zeige(); },
   posNeu, posAuf: d => { location.hash = "pruefen/" + d.id; }, gehe: d => { location.hash = "pruefen/" + d.id; }, mehr: () => { S.menge += 150; return zeige(); },
   posOk: async d => { const v = sichtbar().map(x => x.p.id), i = v.indexOf(d.id), p = pos(d.id), n = structuredClone(p); bestaetige(n, erg(d.id), $('[name="notiz"]')?.value.trim() || ""); await speichern("positionen", n); Object.assign(p, n); neu(); const w = i >= 0 ? v[i + 1] : ""; if (S.filter === "offen" && w) location.hash = "pruefen/" + w; else await zeige(); melde(`Position ${p.lfd} bestätigt.`); },
@@ -387,7 +422,7 @@ const A = {
 };
 const C = {
   kunde: async e => { S.kundeId = e.value; S.wahl.clear(); neu(); await merkeWahl(); await zeige(); }, jahr: async e => { S.jahr = +e.value; S.wahl.clear(); neu(); await merkeWahl(); await zeige(); },
-  tabelle: e => tabelleGewaehlt(e.files[0]), kiDateien: e => kiStart([...e.files]), stoffliste: e => stofflisteGewaehlt(e.files[0]), wissen: e => wissenDazu([...e.files]), einspielen: e => einspielen(e.files[0]),
+  tabelle: e => tabelleGewaehlt(e.files[0]), pdfDateien: e => pdfGewaehlt([...e.files]), kiDateien: e => kiStart([...e.files]), stoffliste: e => stofflisteGewaehlt(e.files[0]), wissen: e => wissenDazu([...e.files]), einspielen: e => einspielen(e.files[0]),
   filter: e => { S.filter = e.value; S.menge = 150; S.wahl.clear(); return zeige(); }, suche: e => { S.suche = e.value; return zeige(); }, wsuche: e => { wSuche = e.value; return zeige(); },
   wahl: e => { e.checked ? S.wahl.add(e.dataset.id) : S.wahl.delete(e.dataset.id); return zeige(); }, alleWahl: e => { S.wahl = new Set(e.checked ? sichtbar().map(x => x.p.id) : []); return zeige(); },
   profil: async e => { const k = { ...kunde(), profilId: e.value }; await speichern("kunden", k); S.kunden = S.kunden.map(x => x.id === k.id ? k : x); neu(); await zeige(); }, modell: async e => { S.einst = { ...S.einst, modell: e.value }; await db.speichere("einstellungen", S.einst); }
