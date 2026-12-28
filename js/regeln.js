@@ -10,7 +10,7 @@ export const VERKEHR = {
 export const MODI = Object.keys(VERKEHR);
 export const ARTEN = { regulaer: "regulär", LQ: "LQ (begrenzte Mengen)", EQ: "EQ (freigestellte Mengen)", "1136": "1.1.3.6 ADR" };
 export const MENGENARTEN = { netto: "netto", brutto: "brutto", nem: "Nettoexplosivstoffmasse" };
-export const RICHTUNGEN = { versendet: "versendet", empfangen: "empfangen" };
+export const RICHTUNGEN = { versendet: "versendet", empfangen: "empfangen", beides: "versendet inklusive empfangen" };
 // Umrechnung: Masse → Faktor als Zehnerpotenz nach Tonnen; Volumen → Zehnerpotenz nach Litern
 export const EINHEITEN = {
   kg: { masse: 3 }, t: { masse: 0 }, g: { masse: 6 },

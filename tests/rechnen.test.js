@@ -145,3 +145,8 @@ test("Diagrammauswahl: Nummerierung im Bericht", () => {
   assert.match(mit, /7\.4 Diagramme/); assert.match(mit, /7\.6 Verwendete/); assert.match(mit, /in Abschnitt 7\.5 aufgeführt/);
   assert.doesNotMatch(ohne, /Diagramme/); assert.match(ohne, /7\.4 Offene/); assert.match(ohne, /7\.5 Verwendete/); assert.match(ohne, /in Abschnitt 7\.4 aufgeführt/);
 });
+test("Versendet inklusive empfangen: Menge zählt in beiden Spalten und in der Summe", () => {
+  const a = aw(pos({ menge: "2500" }), pos({ menge: "1500", richtung: "empfangen" }), pos({ menge: "4000", richtung: "beides" }), pos({ menge: "300", richtung: "beides", art: "LQ" })), s = a.regulaer.a.gesamt; assert.equal(a.ok.length, 4);
+  assert.deepEqual([s.versendet.de(), s.empfangen.de(), s.summe.de()], ["6,500", "5,500", "12,000"]); assert.equal(a.regulaer.b.ADR.gesamt.summe.de(), "12,000");
+  assert.equal(a.stufe.t.de(), "12,000"); assert.equal(a.stufe.klassen.gesamt.summe.de(), "12,000"); assert.equal(a.stufe.tMitC.de(), "12,600"); assert.equal(a.sonder.LQ.a.gesamt.summe.de(), "0,600");
+});

@@ -2,13 +2,15 @@ import { Dez, datumPlus } from "./dezimal.js";
 import { KLASSENLISTE, MODI, MENGENARTEN, ARTEN, mengenstufe, PUNKTE, EINHEITEN } from "./regeln.js";
 import { pruefe, jahreslisten, findeDuplikate, geschaeftsjahr } from "./pruefung.js";
 
+/** „versendet inklusive empfangen“: Die Menge wurde versendet und empfangen, zählt also in beiden Spalten und mit beiden in der Summe (Vorgabe des Nutzers). */
+const richtungen = p => p.richtung === "beides" ? ["versendet", "empfangen"] : [p.richtung];
 function matrix(liste, klasseVon) {
   const k = {}, N = Dez.NULL;
   const neu = () => ({ versendet: N, empfangen: N, summe: N });
   const gesamt = neu(); const arten = new Set();
   for (const { p, e } of liste) {
     const kl = klasseVon(e); k[kl] ??= neu();
-    for (const z of [k[kl], gesamt]) { z[p.richtung] = z[p.richtung].plus(e.t); z.summe = z.summe.plus(e.t); }
+    for (const z of [k[kl], gesamt]) for (const r of richtungen(p)) { z[r] = z[r].plus(e.t); z.summe = z.summe.plus(e.t); }
     arten.add(p.mengenart || "?");
   }
   return { klassen: KLASSENLISTE.filter(x => k[x]).map(x => ({ klasse: x, ...k[x] })), gesamt, anzahl: liste.length,
@@ -28,7 +30,7 @@ export function auswerten({ kunde, jahr, positionen, listen }) {
   const sonderAlle = ok.filter(x => x.p.art !== "regulaer");
   const nurLuft = l => l.filter(x => x.p.verkehr.every(m => m === "IATA"));
   const ohneLuft = l => l.filter(x => x.p.verkehr.some(m => m !== "IATA"));
-  const sum = l => l.reduce((s, x) => s.plus(x.e.t), Dez.NULL);
+  const sum = l => l.reduce((s, x) => richtungen(x.p).reduce(y => y.plus(x.e.t), s), Dez.NULL);
   const stufeT = sum(ohneLuft(reg)), stufeMitC = stufeT.plus(sum(ohneLuft(sonderAlle)));
   // verwendete Regelwerksausgaben
   const ausg = new Map();
