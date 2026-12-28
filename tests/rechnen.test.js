@@ -139,3 +139,9 @@ test("Klasse nach ADR gilt für alle Verkehrsträger", () => {
   // Beleg widerspricht ADR oder UN unbekannt: bleibt offen, auch bei Seeverkehr
   assert.match(gr(aw(pos({ verkehr: ["IMDG"], klasse: "8" }))), /weicht von ADR 2025 ab/); assert.match(gr(aw(pos({ verkehr: ["RID"], un: "9999", klasse: "" }))), /UN 9999 steht nicht in der Stoffliste ADR/);
 });
+test("Diagrammauswahl: Nummerierung im Bericht", () => {
+  const a = aw(pos({}), pos({ einheit: "" })), leer = { erstellungsdatum: "", ort: "", unfaelle: { status: "", liste: [] }, sonstiges: "", abschnitte: [], sicherung: { status: "", text: "" } }, h = bilder => alsHtml(berichtBloecke({ a, bericht: leer, profil: null, belege: new Map(), bilder }), String);
+  const mit = h([{ svg: "<svg></svg>", w: 1, h: 1 }]), ohne = h([]);
+  assert.match(mit, /7\.4 Diagramme/); assert.match(mit, /7\.6 Verwendete/); assert.match(mit, /in Abschnitt 7\.5 aufgeführt/);
+  assert.doesNotMatch(ohne, /Diagramme/); assert.match(ohne, /7\.4 Offene/); assert.match(ohne, /7\.5 Verwendete/); assert.match(ohne, /in Abschnitt 7\.4 aufgeführt/);
+});

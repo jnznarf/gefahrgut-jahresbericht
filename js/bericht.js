@@ -41,7 +41,7 @@ export function berichtBloecke({ a, bericht: d, profil: pr, belege, bilder }) {
   o.push({ typ: "abstand" }, P(r("Gefahrgutbeauftragter:", { b: true })), P(pflicht(pr?.gbName, "Name des Gefahrgutbeauftragten")), ...[pr?.firma, pr?.strasse, pr?.ort].filter(Boolean).map(x => P(x)));
   o.push({ typ: "abstand" }, P(`Berichtszeitraum: ${datumDe(a.gj.von)} bis ${datumDe(a.gj.bis)}`), P("Erstellungsdatum: ", heute ? r(datumDe(heute)) : fehlt("Erstellungsdatum")));
   o.push({ typ: "kasten", text: "Der Unternehmer hat diesen Jahresbericht nach § 9 Abs. 3 GbV fünf Jahre nach dessen Vorlage durch den Gefahrgutbeauftragten aufzubewahren und der zuständigen Behörde auf Verlangen in Textform zur Prüfung vorzulegen." });
-  if (a.offen.length) o.push(P(g(`Hinweis: ${offenSatz(a)} Sie sind in Abschnitt 7.5 aufgeführt.`)));
+  if (a.offen.length) o.push(P(g(`Hinweis: ${offenSatz(a)} Sie sind in Abschnitt ${bilder?.length ? "7.5" : "7.4"} aufgeführt.`)));
   o.push({ typ: "umbruch" });
   // 1
   o.push(H(1, "1. Unternehmen, Geschäftsjahr und Gefahrgutbeauftragter"), { typ: "tab", breiten: [35, 65], kopf: null, zeilen: [
@@ -84,20 +84,20 @@ export function berichtBloecke({ a, bericht: d, profil: pr, belege, bilder }) {
   o.push(P(s.status === "ja" ? "Das Unternehmen ist an der Beförderung gefährlicher Güter nach Abschnitt 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code beteiligt gewesen." : s.status === "nein" ? "Das Unternehmen ist an der Beförderung gefährlicher Güter nach Abschnitt 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code nicht beteiligt gewesen." : fehlt("Angabe, ob das Unternehmen an Beförderungen nach 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code beteiligt gewesen ist")));
   if (s.text?.trim()) o.push(...s.text.trim().split(/\n+/).map(x => P(x)));
   // 7
-  o.push({ typ: "umbruch" }, H(1, "7. Tabellen und Diagramme"));
+  o.push({ typ: "umbruch" }, H(1, bilder?.length ? "7. Tabellen und Diagramme" : "7. Tabellen"));
   const ab = bloeckeAB(a.regulaer, true);
   o.push(H(2, "7.1 Abschnitt A: Reguläre Beförderungen je Klasse"), ...ab.a, P(offenSatz(a)));
   o.push(H(2, "7.2 Abschnitt B: Reguläre Beförderungen je Verkehrsträger"), P("Sendungen mit mehreren Verkehrsträgern erscheinen bei jedem Verkehrsträger. In der Gesamtsumme von Abschnitt A zählen sie nur einmal."), ...ab.b);
   o.push(H(2, "7.3 Abschnitt C: LQ, EQ und 1.1.3.6 ADR"), P(offenSatz(a)));
   for (const x of ["LQ", "EQ", "1136"]) { o.push(H(3, "C – " + ARTEN[x])); if (!a.sonder[x].a.anzahl) { o.push(P("Keine geprüften Mengen vorhanden.")); continue; } const c = bloeckeAB(a.sonder[x], false); o.push(...c.a, ...c.b); }
-  o.push(H(2, "7.4 Diagramme")); for (const b of bilder || []) o.push({ typ: "bild", ...b });
-  o.push(H(2, "7.5 Offene Positionen"));
+  let nr = 4; if (bilder?.length) { o.push(H(2, `7.${nr++} Diagramme`)); for (const b of bilder) o.push({ typ: "bild", ...b }); } // ohne Diagramme rückt die Nummerierung auf
+  o.push(H(2, `7.${nr++} Offene Positionen`));
   if (!a.offen.length) o.push(P("Keine offenen Positionen."));
   else o.push(P(g(offenSatz(a))), { typ: "tab", klein: true, breiten: [6, 27, 17, 14, 36], kopf: ["Nr.", "Quelle", "Position", "Menge", "Grund"], zeilen: a.offen.map(({ p, e }) => [String(p.lfd), quelleText(p, belege), `${p.belegnr || "ohne Belegnr."}, UN ${p.un || "?"}`, p.menge ? `${Dez.von(p.menge).deVoll()} ${p.einheit || p.einheitRoh || "?"}` : "–", [g(e.gruende.map(x => x.text).join("; "))]]) });
   const best = a.ok.filter(x => x.e.bestaetigt).length; if (best) o.push(P(`${best} Position${best === 1 ? " wurde" : "en wurden"} nach einem Prüfhinweis durch den Nutzer bestätigt. Einzelheiten stehen in der Excel-Rohdatendatei.`));
   const jl = a.ok.filter(x => x.e.zeitraum).length; if (jl) o.push(P(`${jl} geprüfte Position${jl === 1 ? " stammt" : "en stammen"} aus Jahreslisten ohne Einzeldatum und ${jl === 1 ? "ist" : "sind"} dem Geschäftsjahr ${a.gj.name} zugeordnet.`));
   const eg = a.ok.filter(x => Object.keys(x.e.ergaenzt).length).length; if (eg) o.push(P(`Bei ${eg} geprüften Position${eg === 1 ? "" : "en"} wurden im Beleg fehlende Angaben (Klasse, Verpackungsgruppe oder Benennung) aus der hinterlegten Stoffliste ergänzt. Einzelheiten stehen in der Excel-Rohdatendatei.`));
-  o.push(H(2, "7.6 Verwendete Regelwerksausgaben"));
+  o.push(H(2, `7.${nr} Verwendete Regelwerksausgaben`));
   o.push(a.ausgaben.length ? { typ: "tab", breiten: [25, 55, 20], kopf: ["Vorschrift", "Ausgabe", Z("Positionen")], zeilen: a.ausgaben.map(x => [VERKEHR[x.modus].kurz, x.liste ? `${x.liste.ausgabe} (gültig ${datumDe(x.liste.von)} bis ${datumDe(x.liste.bis)}), Datei ${x.liste.datei}` : x.basis ? `Klasse nach ADR ${x.basis.ausgabe}, Tabelle A` : [g("keine Stoffliste hinterlegt – kann ich nicht nachschlagen – bitte prüfen")], Z(String(x.anzahl))]) } : P("Keine Positionen erfasst."));
   o.push({ typ: "unterschrift", links: [d.ort ? r(d.ort + ", den " + (heute ? datumDe(heute) : "")) : fehlt("Ort"), r(pr?.gbName || ""), r("Gefahrgutbeauftragter")], rechts: [r(`Vom Jahresbericht ${a.gj.name} Kenntnis genommen:`), r(""), r("Unternehmensleitung")] });
   return o;

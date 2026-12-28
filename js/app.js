@@ -9,7 +9,7 @@ import { alleDiagramme, alsPng } from "./diagramme.js";
 import * as ber from "./bericht.js";
 import { herunterladen, dateiname, pdfOeffnen } from "./laden.js";
 
-export const APP_VERSION = "1.5.0";
+export const APP_VERSION = "1.6.0";
 const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const S = { kunden: [], berichte: [], positionen: [], belege: [], stofflisten: [], profile: [], wissen: [], einst: { id: "app" }, kundeId: "", jahr: new Date().getFullYear() - 1, filter: "offen", suche: "", menge: 150, wahl: new Set(), entwurf: null, vorgabe: { richtung: "", verkehr: [], mengenart: "", einheit: "" } };
 const kunde = () => S.kunden.find(k => k.id === S.kundeId);
@@ -289,10 +289,14 @@ function auswertenS() {
 // ───────── 5. Bericht
 const berichtId = () => S.kundeId + ":" + S.jahr;
 const bericht = () => S.berichte.find(b => b.id === berichtId()) || { id: berichtId(), erstellungsdatum: "", ort: "", unfaelle: { status: "", liste: [] }, sonstiges: "", abschnitte: [], sicherung: { status: "", text: "" } };
+/** Abgewählte Diagramme (ids). Ohne eigene Wahl gilt die des Vorjahresberichts, sonst erscheinen alle. */
+const ohneDiagramme = () => bericht().ohneDiagramme || S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1))?.ohneDiagramme || [];
+const berichtDiagramme = a => { const o = ohneDiagramme(); return alleDiagramme(a, jahre()).filter(x => !x.leer && !o.includes(x.id)); };
+const diagrammWahl = f => berichtAendern(d => { d.ohneDiagramme = f([...ohneDiagramme()]); });
 const TITEL = ["Verpackungen und Beförderungsarten", "Verkehrsträger und Verantwortlichkeiten", "Freistellungen und Erleichterungen, die angewendet wurden", "Verantwortlichkeiten nach GGVSEB/ADR/IMDG-Code/IATA-DGR", "Gefahrgutorganisation und Ansprechpartner", "Ausbildungsstand und Unterweisung des Personals", "Schulungsmaßnahmen", "Erreichte Teilziele im Berichtsjahr", "Überwachungsdichte", "Sicherungsplan", "24-h-Notrufnummer", "Kontrollen durch den Gefahrgutbeauftragten", "Bußgeldverfahren, Mängelberichte, meldepflichtige Ereignisse", "Unterlagen", "Vertreterregelung", "Einhaltung der Unternehmerpflichten", "Besondere Hinweise"];
 const profil = () => S.profile.find(p => p.id === kunde().profilId);
 function berichtS() {
-  const a = aw(), d = bericht(), pr = profil(), vorj = S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1)), u = d.unfaelle;
+  const a = aw(), d = bericht(), alleD = alleDiagramme(a, jahre()), ohneD = ohneDiagramme(), pr = profil(), vorj = S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1)), u = d.unfaelle;
   return `<h1>Jahresbericht ${a.gj.name}</h1>${offenHinweis(a)}<p>Frist: <strong>${datumDe(a.frist)}</strong>${fristText(a.frist)}</p>
   <div id="bform"><div class="karte"><h2>Kopfdaten</h2><div class="raster">${F("erstellungsdatum", "Erstellungsdatum (TT.MM.JJJJ)", datumDe(d.erstellungsdatum), { x: 'data-b inputmode="numeric"' })}${F("ort", "Ort der Unterschrift", d.ort, { x: "data-b" })}<label class="f w2">Briefkopf und Gefahrgutbeauftragter<select data-c="profil">${opt(Object.fromEntries(S.profile.map(p => [p.id, p.name])), kunde().profilId, "noch nicht gewählt")}</select></label></div>${pr ? "" : `<p style="margin-top:10px"><mark>Es ist kein Briefkopf gewählt.</mark> <a href="#einstellungen">Briefkopf anlegen</a></p>`}</div>
   <div class="karte"><h2>4. Unfälle mit Unfallbericht nach 1.8.3.6 ADR/RID/ADN</h2>${[["keine", "Kein Unfallbericht erforderlich"], ["ja", "Unfallbericht(e) erstellt"]].map(([w, t]) => `<label class="wahlk"><input type="radio" name="unfall" data-b value="${w}"${u.status === w ? " checked" : ""}>${t}</label>`).join("")}${u.status ? "" : " <mark>noch offen</mark>"}
@@ -300,8 +304,9 @@ function berichtS() {
   <div class="karte"><h2>5. Sonstige Angaben zur Beurteilung der Sicherheitslage</h2>${vorj ? `<div class="reihe mitte"><button data-a="vorjahr">Texte aus dem Vorjahr übernehmen</button><small class="leise">Bitte danach auf Aktualität prüfen.</small></div>` : ""}<label class="f">Angaben${d.sonstiges.trim() ? "" : " (Pflichtfeld, noch leer)"}<textarea name="sonstiges" data-b ${d.sonstiges.trim() ? "" : 'class="gelb"'}>${esc(d.sonstiges)}</textarea></label>
   <h3>Weitere Abschnitte</h3><datalist id="titel">${TITEL.map(t => `<option value="${esc(t)}">`).join("")}</datalist>${d.abschnitte.map((x, i) => `<div style="margin-bottom:12px"><div class="reihe">${`<label class="f">Überschrift<input name="a:titel:${i}" data-b list="titel" value="${esc(x.titel)}"></label>`}<button class="gef" data-a="abschnittWeg" data-i="${i}">Entfernen</button></div><textarea name="a:text:${i}" data-b aria-label="Text zu ${esc(x.titel)}">${esc(x.text)}</textarea></div>`).join("")}<button data-a="abschnittNeu">Abschnitt hinzufügen</button></div>
   <div class="karte"><h2>6. Beförderungen nach 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code</h2>${[["ja", "beteiligt"], ["nein", "nicht beteiligt"]].map(([w, t]) => `<label class="wahlk"><input type="radio" name="sicherung" data-b value="${w}"${d.sicherung.status === w ? " checked" : ""}>${t}</label>`).join("")}${d.sicherung.status ? "" : " <mark>noch offen</mark>"}<label class="f">Ergänzung (freiwillig)<textarea name="sicherungText" data-b style="min-height:70px">${esc(d.sicherung.text)}</textarea></label></div></div>
+  <div class="karte" id="dwahl"><h2>7. Diagramme im Bericht</h2><p class="klein leise">Nur angehakte Diagramme erscheinen in Word, PDF und Vorschau. Die Auswahl gilt für diesen Kunden und wird im nächsten Geschäftsjahr übernommen.</p><div class="dwahl">${alleD.map(x => `<label class="${x.leer ? "leer" : ""}"><span><input type="checkbox" data-c="diagramm" value="${x.id}"${!x.leer && !ohneD.includes(x.id) ? " checked" : ""}${x.leer ? " disabled" : ""}>${esc(x.titel)}${x.leer ? " <small>(keine Daten, erscheint nicht)</small>" : ""}</span>${x.leer ? "" : x.svg}</label>`).join("")}</div><div class="reihe mitte" style="margin:12px 0 0"><button data-a="diagrammeAlle">Alle auswählen</button><button data-a="diagrammeKeine">Keine</button></div></div>
   <div class="karte"><h2>Export</h2><div class="reihe mitte"><button class="p" data-a="export" data-t="docx">Word</button><button class="p" data-a="export" data-t="pdf">PDF</button><button data-a="export" data-t="xlsx">Rohdaten als Excel</button></div><p class="klein leise" style="margin:0">Leere Pflichtfelder erscheinen im Bericht gelb als „[ERGÄNZEN: …]“.</p></div>
-  <h2>Vorschau</h2><article class="bericht" id="vorschau">${ber.alsHtml(ber.berichtBloecke({ a, bericht: d, profil: pr, belege: bmap(), bilder: alleDiagramme(a, jahre()).filter(x => !x.leer) }), esc)}</article>`;
+  <h2>Vorschau</h2><article class="bericht" id="vorschau">${ber.alsHtml(ber.berichtBloecke({ a, bericht: d, profil: pr, belege: bmap(), bilder: berichtDiagramme(a) }), esc)}</article>`;
 }
 async function berichtAendern(f) { const d = structuredClone(bericht()); f(d); d.kundeId = S.kundeId; d.jahr = S.jahr; await db.speichere("berichte", d); S.berichte = [...S.berichte.filter(b => b.id !== d.id), d]; const y = scrollY; await zeige(); scrollTo(0, y); }
 async function berichtFeld(el) {
@@ -312,7 +317,7 @@ async function berichtFeld(el) {
 async function exportiere(t) {
   const a = aw(), pr = profil(), name = dateiname(`Jahresbericht_${a.gj.name.replace("/", "-")}_${a.kunde.name}`); melde("Datei wird erstellt …");
   if (t === "xlsx") return herunterladen(await ber.alsExcel(a, bmap()), name + "_Rohdaten.xlsx");
-  const bl = ber.berichtBloecke({ a, bericht: bericht(), profil: pr, belege: bmap(), bilder: await ber.bilderPng(alleDiagramme(a, jahre())) }), titel = `Jahresbericht ${a.gj.name} – ${a.kunde.name}`;
+  const bl = ber.berichtBloecke({ a, bericht: bericht(), profil: pr, belege: bmap(), bilder: await ber.bilderPng(berichtDiagramme(a)) }), titel = `Jahresbericht ${a.gj.name} – ${a.kunde.name}`;
   herunterladen(await (t === "pdf" ? ber.alsPdf : ber.alsWord)(bl, pr, titel), name + "." + t);
 }
 
@@ -415,6 +420,7 @@ const A = {
   als1136: async d => { const z = d.ids.split(",").map(pos); if (!await frage(`${z.length} Positionen als nach 1.1.3.6 ADR befördert zuordnen? Sie zählen dann nur noch in Abschnitt C.`, "Bestätigen")) return; const n = z.map(p => ({ ...p, art: "1136", herkunft: { ...p.herkunft, art: "Eingabe (Punkteberechnung bestätigt)" } })); await speichern("positionen", ...n); z.forEach((p, i) => Object.assign(p, n[i])); neu(); await zeige(); },
   blaettern: d => { ansicht.seite += +d.r; return seite()[0] === "wissen" ? wAnsicht() : original(pos(seite()[1])); }, zoom: () => { ansicht.gross = !ansicht.gross; return seite()[0] === "wissen" ? wAnsicht() : original(pos(seite()[1])); },
   png: async d => { const x = diag[d.i], a = aw(); herunterladen(await alsPng(x), dateiname(`${a.kunde.name}_${a.gj.name.replace("/", "-")}_${x.id}.png`)); },
+  diagrammeAlle: () => diagrammWahl(() => []), diagrammeKeine: () => diagrammWahl(() => alleDiagramme(aw(), jahre()).filter(x => !x.leer).map(x => x.id)),
   export: d => exportiere(d.t), unfallNeu: () => berichtAendern(d => d.unfaelle.liste.push({ datum: "", art: "", text: "" })), unfallWeg: x => berichtAendern(d => d.unfaelle.liste.splice(+x.i, 1)), abschnittNeu: () => berichtAendern(d => d.abschnitte.push({ titel: "", text: "" })), abschnittWeg: x => berichtAendern(d => d.abschnitte.splice(+x.i, 1)),
   vorjahr: async () => { const v = S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1)), d = bericht(); if ((d.sonstiges.trim() || d.abschnitte.length) && !await frage("Vorhandene Texte in Abschnitt 5 durch die Texte des Vorjahres ersetzen?", "Ersetzen")) return; await berichtAendern(x => { x.sonstiges = v.sonstiges; x.abschnitte = structuredClone(v.abschnitte); x.ort ||= v.ort; }); },
   listeOk, listeAb: () => { listenEntwurf = null; return zeige(true); }, listeWeg: async d => { const l = S.stofflisten.find(x => x.id === d.id); if (!await frage(`${VERKEHR[l.vorschrift].kurz} ${l.ausgabe} löschen? Betroffene Positionen werden wieder offen.`, "Löschen", true)) return; await db.loesche("stofflisten", d.id); S.stofflisten = S.stofflisten.filter(x => x !== l); neu(); await zeige(); },
@@ -425,6 +431,7 @@ const A = {
 };
 const C = {
   kunde: async e => { S.kundeId = e.value; S.wahl.clear(); neu(); await merkeWahl(); await zeige(); }, jahr: async e => { S.jahr = +e.value; S.wahl.clear(); neu(); await merkeWahl(); await zeige(); },
+  diagramm: e => diagrammWahl(o => e.checked ? o.filter(x => x !== e.value) : [...o, e.value]),
   tabelle: e => tabelleGewaehlt(e.files[0]), pdfDateien: e => pdfGewaehlt([...e.files]), kiDateien: e => kiStart([...e.files]), stoffliste: e => stofflisteGewaehlt(e.files[0]), wissen: e => wissenDazu([...e.files]), einspielen: e => einspielen(e.files[0]),
   filter: e => { S.filter = e.value; S.menge = 150; S.wahl.clear(); return zeige(); }, suche: e => { S.suche = e.value; return zeige(); }, wsuche: e => { wSuche = e.value; return zeige(); },
   wahl: e => { e.checked ? S.wahl.add(e.dataset.id) : S.wahl.delete(e.dataset.id); return zeige(); }, alleWahl: e => { S.wahl = new Set(e.checked ? sichtbar().map(x => x.p.id) : []); return zeige(); },

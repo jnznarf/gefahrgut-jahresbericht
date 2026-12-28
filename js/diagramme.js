@@ -74,11 +74,11 @@ export async function alsPng(d, f = 2) {
 export function alleDiagramme(a, jahre) {
   const n = `${a.kunde.name}, Geschäftsjahr ${a.gj.name}`, C = "Abschnitt C (LQ, EQ, 1.1.3.6 ADR)";
   return [
-    { id: "klassen", ...klassenBalken(a.regulaer.a, "Reguläre Beförderungen: Tonnen je Klasse", n) },
-    { id: "torte", ...klassenTorte(a.regulaer.a, "Reguläre Beförderungen: Anteile der Klassen", n) },
-    { id: "verkehr", ...verkehrBalken(a.regulaer, "Reguläre Beförderungen: Tonnen je Verkehrsträger", "Sendungen mit mehreren Verkehrsträgern erscheinen bei jedem Verkehrsträger") },
-    { id: "abschnitt_c", ...klassenBalken(a.sonderGesamt.a, C + ": Tonnen je Klasse", "Nicht in den regulären Mengen enthalten") },
-    { id: "jahre_gesamt", ...jahreGesamt(jahre, "Mehrjahresvergleich: Gesamtmenge") },
-    { id: "jahre_klassen", ...jahreKlassen(jahre, "Mehrjahresvergleich: Menge je Klasse") }
+    { id: "klassen", titel: "Reguläre Beförderungen: Tonnen je Klasse", ...klassenBalken(a.regulaer.a, "Reguläre Beförderungen: Tonnen je Klasse", n) },
+    { id: "torte", titel: "Reguläre Beförderungen: Anteile der Klassen", ...klassenTorte(a.regulaer.a, "Reguläre Beförderungen: Anteile der Klassen", n) },
+    { id: "verkehr", titel: "Reguläre Beförderungen: Tonnen je Verkehrsträger", ...verkehrBalken(a.regulaer, "Reguläre Beförderungen: Tonnen je Verkehrsträger", "Sendungen mit mehreren Verkehrsträgern erscheinen bei jedem Verkehrsträger") },
+    { id: "abschnitt_c", titel: "Abschnitt C (LQ, EQ, 1.1.3.6 ADR): Tonnen je Klasse", ...klassenBalken(a.sonderGesamt.a, C + ": Tonnen je Klasse", "Nicht in den regulären Mengen enthalten") },
+    { id: "jahre_gesamt", titel: "Mehrjahresvergleich: Gesamtmenge", ...jahreGesamt(jahre, "Mehrjahresvergleich: Gesamtmenge") },
+    { id: "jahre_klassen", titel: "Mehrjahresvergleich: Menge je Klasse", ...jahreKlassen(jahre, "Mehrjahresvergleich: Menge je Klasse") }
   ];
 }

@@ -42,3 +42,4 @@ dialog{border:0;border-radius:12px;padding:20px;max-width:min(640px,94vw);width:
 .treffer{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:560px){h1{font-size:21px}.karte{padding:13px}.raster{grid-template-columns:1fr 1fr}.unterschrift{grid-template-columns:1fr}#kopf .wahl{margin-left:0;width:100%}.bericht{padding:14px}}
 .erg{color:#124a8c;font-weight:600}.erg small{display:block;font-size:11.5px;font-weight:400;color:#124a8c}
+.dwahl{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}.dwahl label{display:block;border:1px solid #d5d9e0;border-radius:8px;padding:10px;cursor:pointer}.dwahl label.leer{color:#5b6270;cursor:default}.dwahl span{display:block;min-height:44px}.dwahl input{margin-right:8px;vertical-align:middle}.dwahl svg{display:block;width:100%;height:auto;max-height:170px}
