@@ -127,3 +127,7 @@ test("PDF: Tabelle, Fließtext und Unklares", async () => {
   // zwei verschiedene Datumsangaben: keine wählen; UN-Nummer ohne Position wird gemeldet; Bildseite gemeldet
   r = tabelleAus([seite([[[10, "Versanddatum 03.02.2025"]], [[10, "Lieferdatum 05.02.2025"]], kopf, [[10, "9901"], [60, "STOFF"], [265, "3"], [302, "II"], [390, "1,5"]], [[10, "UN 9904 siehe Anlage"]]]), seite([], 2)]); assert.equal(r.blatt.zeilen[1].kopf.datum, ""); assert.ok(r.blatt.zeilen[1].kopf.datumMehrfach); assert.match(r.warnungen.join(), /Seite 2/);
 });
+test("Klasse von Hand gesetzt: Abweichung bleibt offen, nach Bestätigung überall gleich gezählt", () => {
+  const p = pos({ klasse: "8", herkunft: { klasse: "Eingabe" } }); let a = aw(p); assert.match(gr(a), /Klasse 8 \(Eingabe\) weicht von ADR 2025 ab \(Klasse 3\)/);
+  bestaetige(p, a.offen[0].e); a = aw(p); assert.deepEqual([a.regulaer.a.klassen.map(k => k.klasse), a.regulaer.b.ADR.klassen.map(k => k.klasse)], [["8"], ["8"]]);
+});

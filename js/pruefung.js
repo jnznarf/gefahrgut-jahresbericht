@@ -52,7 +52,7 @@ export function stoff(p, modus, listen, gj) { // gj nur bei Jahreslisten: Zeitra
   if (moeglich.length > 1 && !wahl?.listeId && moeglich.some(l => sig(eintraegeZu(l, p.un)) !== sig(eintraege)))
     g("uebergang", `Für ${wann} sind mehrere Ausgaben ${kurz} anwendbar und unterscheiden sich für UN ${p.un} – bitte Ausgabe wählen`);
   if (!eintraege.length) { g("un_unbekannt", `UN ${p.un} steht nicht in der Stoffliste ${kurz} ${liste.ausgabe} – ${NN}`); return { liste, eintraege, gruende: G, moeglich }; }
-  const hk = hauptklasse(p.klasse);
+  const hk = hauptklasse(p.klasse), woher = /^Eingabe/.test(p.herkunft?.klasse || "") ? "(Eingabe)" : "im Beleg";
   let offeneWahl = "", eintrag = wahl && wahl.nr !== undefined && wahl.listeId === liste.id ? eintraege.find(e => e.nr === wahl.nr) : null;
   if (!eintrag) {
     if (eintraege.length === 1) eintrag = eintraege[0];
@@ -63,9 +63,9 @@ export function stoff(p, modus, listen, gj) { // gj nur bei Jahreslisten: Zeitra
     }
   }
   if (hk && !eintraege.some(e => hauptklasse(e.klasse) === hk) || (hk && eintrag && hauptklasse(eintrag.klasse) !== hk))
-    g("klasse_abweichend", `Klasse ${p.klasse} im Beleg weicht von ${kurz} ${liste.ausgabe} ab (Klasse ${[...new Set((eintrag ? [eintrag] : eintraege).map(e => e.klasse))].join(" / ")})`);
+    g("klasse_abweichend", `Klasse ${p.klasse} ${woher} weicht von ${kurz} ${liste.ausgabe} ab (Klasse ${[...new Set((eintrag ? [eintrag] : eintraege).map(e => e.klasse))].join(" / ")})`);
   else if (eintrag && /^1\.\d/.test(p.klasse || "") && /^1\.\d/.test(eintrag.code || "") && p.klasse.replace(/\s/g, "").slice(0, 3) !== eintrag.code.slice(0, 3))
-    g("klasse_abweichend", `Unterklasse ${p.klasse} im Beleg weicht vom Klassifizierungscode ${eintrag.code} (${kurz} ${liste.ausgabe}) ab`);
+    g("klasse_abweichend", `Unterklasse ${p.klasse} ${woher} weicht vom Klassifizierungscode ${eintrag.code} (${kurz} ${liste.ausgabe}) ab`);
   if (p.vg && (eintrag ? eintrag.vg !== p.vg : !eintraege.some(e => e.vg === p.vg)))
     g("vg_abweichend", `Verpackungsgruppe ${p.vg} passt nicht zum Eintrag ${kurz} ${liste.ausgabe} (${(eintrag ? [eintrag] : eintraege).map(e => e.vg || "keine").join(" / ")})`);
   if (eintrag?.hinweis) g("hinweis", `Stoffliste ${kurz} ${liste.ausgabe}: „${eintrag.hinweis}“`);
@@ -105,6 +105,8 @@ export function pruefe(p, ctx) {
   const hk = hauptklasse(p.klasse);
   const klasseJe = {};
   for (const m of p.verkehr || []) klasseJe[m] = (st[m].eintrag && hauptklasse(st[m].eintrag.klasse)) || st[m].fest?.klasse || hk;
+  // Passt die angegebene Klasse zu keinem Verkehrsträger, gilt sie (nach Bestätigung) einheitlich in allen Übersichten
+  if (hk && !Object.values(klasseJe).includes(hk)) for (const m of p.verkehr || []) klasseJe[m] = hk;
   const offenKl = (p.verkehr || []).filter(m => !klasseJe[m]);
   if (p.klasse && !hk) g("klasse_unlesbar", `Klasse „${p.klasse}“ ist keine Klasse nach 2.1.1.1 ADR`, true);
   else if (offenKl.length) g("klasse_fehlt", `Klasse nicht belegt (${offenKl.map(m => VERKEHR[m].kurz).join(", ")}) – ${NN}`, true);
