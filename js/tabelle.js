@@ -76,6 +76,9 @@ export function rateKopfzeile(zeilen, felder) {
 }
 const einheiten = { kg: "kg", kilogramm: "kg", kgs: "kg", t: "t", to: "t", tonne: "t", tonnen: "t", g: "g", gramm: "g", l: "l", ltr: "l", liter: "l", lt: "l", ml: "ml", milliliter: "ml", "m³": "m³", m3: "m³", cbm: "m³" };
 export const normEinheit = x => einheiten[String(x ?? "").trim().toLowerCase().replace(/\.$/, "")] || "";
+/** Einheit aus der Überschrift der Mengenspalte, z. B. „Menge (kg)“, „Nettogewicht in t“ */
+export const einheitAusKopf = k => { const m = /(?:^|[\s([\/_-])(kg|kilogramm|to|t|tonnen|g|gramm|l|ltr|liter|ml|m³|m3|cbm)\.?\s*[)\]]?\s*$/i.exec(anzeige(k).trim()); return m ? normEinheit(m[1]) : ""; };
+export const mengenartAusKopf = k => { const t = anzeige(k).toLowerCase(), n = /netto/.test(t), b = /brutto/.test(t); return n && !b ? "netto" : b && !n ? "brutto" : ""; };
 export const normRichtung = x => { const t = String(x ?? "").trim().toLowerCase(); return /^(versendet|versand|ausgang|warenausgang|wa|out(bound)?|versenden)$/.test(t) ? "versendet" : /^(empfangen|empfang|eingang|wareneingang|we|in(bound)?)$/.test(t) ? "empfangen" : ""; };
 export const normVerkehr = x => { const t = String(x ?? ""), r = []; if (/\bADR\b|stra(ß|ss)e|\broad\b|\blkw\b/i.test(t)) r.push("ADR"); if (/\bRID\b|schiene|eisenbahn|\bbahn\b|\brail\b/i.test(t)) r.push("RID"); if (/\bADN\b|binnenschiff/i.test(t)) r.push("ADN"); if (/\bIMDG\b|\bsee(verkehr|fracht|schiff)?\b|\bsea\b/i.test(t)) r.push("IMDG"); if (/\bIATA\b|\bluft(verkehr|fracht)?\b|\bair\b/i.test(t)) r.push("IATA"); return r; };
 export const normMengenart = x => { const t = String(x ?? "").trim().toLowerCase(); return /^(nem|nettoexplosiv)/.test(t) ? "nem" : /^(netto|net|n)\b/.test(t) ? "netto" : /^(brutto|gross|b)\b/.test(t) ? "brutto" : ""; };

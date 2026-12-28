@@ -1,6 +1,6 @@
 import { Dez, datumPlus } from "./dezimal.js";
 import { KLASSENLISTE, MODI, MENGENARTEN, ARTEN, mengenstufe, PUNKTE, EINHEITEN } from "./regeln.js";
-import { pruefe, findeDuplikate, geschaeftsjahr } from "./pruefung.js";
+import { pruefe, jahreslisten, findeDuplikate, geschaeftsjahr } from "./pruefung.js";
 
 function matrix(liste, klasseVon) {
   const k = {}, N = Dez.NULL;
@@ -20,7 +20,8 @@ export function auswerten({ kunde, jahr, positionen, listen }) {
   const gj = geschaeftsjahr(kunde, jahr);
   const eigene = positionen.filter(p => p.kundeId === kunde.id && p.jahr === jahr).sort((a, b) => a.lfd - b.lfd);
   const duplikate = findeDuplikate(eigene);
-  const alle = eigene.map(p => ({ p, e: pruefe(p, { listen, gj, duplikate }) }));
+  const jahresliste = jahreslisten(eigene);
+  const alle = eigene.map(p => ({ p, e: pruefe(p, { listen, gj, duplikate, jahresliste }) }));
   const ok = alle.filter(x => x.e.status === "geprueft"), offen = alle.filter(x => x.e.status === "offen");
   const reg = ok.filter(x => x.p.art === "regulaer");
   const sonder = Object.fromEntries(["LQ", "EQ", "1136"].map(a => [a, block(ok.filter(x => x.p.art === a))]));
@@ -63,7 +64,7 @@ export function punkte(alle) {
   const g = new Map();
   for (const x of alle) {
     const { p } = x;
-    if (!p.befoerderungseinheit || !p.verkehr.includes("ADR") || p.art === "LQ" || p.art === "EQ") continue;
+    if (!p.befoerderungseinheit || !p.datum || !p.verkehr.includes("ADR") || p.art === "LQ" || p.art === "EQ") continue;
     const k = p.befoerderungseinheit.trim() + "|" + p.datum; (g.get(k) || g.set(k, []).get(k)).push(x);
   }
   return [...g].map(([k, xs]) => {

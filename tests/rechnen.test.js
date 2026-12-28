@@ -38,7 +38,7 @@ test("Luftverkehr getrennt, kombinierte Sendung zählt", () => { const a = aw(po
 test("fehlende Liste, abweichende Klasse, Mehrfacheinträge, Doppelte", () => {
   assert.match(gr(aw(pos({ verkehr: ["RID"], klasse: "" }))), /Keine Stoffliste RID/); assert.equal(aw(pos({ verkehr: ["RID"], klasse: "" })).offen[0].e.klasse, "");
   assert.match(gr(aw(pos({ verkehr: ["ADR", "RID"], klasse: "" }))), /Klasse nicht belegt \(RID\)/);
-  assert.match(gr(aw(pos({ klasse: "8" }))), /weicht/); assert.match(gr(aw(pos({ un: "9902", klasse: "8", vg: "" }))), /2 Einträge/); assert.equal(aw(pos({ un: "9902", klasse: "8", vg: "III" })).ok.length, 1);
+  assert.match(gr(aw(pos({ klasse: "8" }))), /weicht/); assert.match(aw(pos({ un: "9902", klasse: "8", vg: "" })).ok[0].e.info.join(), /2 Einträge.*Verpackungsgruppe nicht eindeutig/); assert.equal(aw(pos({ un: "9902", klasse: "8", vg: "III" })).ok.length, 1);
   const d = aw(pos({ belegnr: "X" }), pos({ belegnr: "X" })); assert.equal(d.alle.length, 2); assert.equal(d.offen.length, 1); assert.match(gr(d), /doppelter Beleg/);
   assert.ok(aw(pos({}), pos({ mengenart: "brutto" })).regulaer.a.mischung);
 });
@@ -74,8 +74,10 @@ test("Ergänzung aus der Stoffliste: gekennzeichnet, Beleg bleibt unverändert",
   let p = pos({ klasse: "", vg: "", benennung: "" }), a = aw(p), e = a.ok[0].e;
   assert.deepEqual([e.klasse, e.vg, e.benennung], ["3", "II", "Teststoff 9901"]); assert.equal(e.ergaenzt.klasse.quelle, "ADR 2025, Tabelle A"); assert.equal(e.ergaenzt.klasse.fundstelle, "Zeile 1"); assert.deepEqual([p.klasse, p.vg, p.benennung], ["", "", ""]);
   assert.deepEqual(aw(pos({})).ok[0].e.ergaenzt, {});
-  // mehrere Einträge: gemeinsame Klasse steht fest, Verpackungsgruppe nicht; Position bleibt offen
-  a = aw(pos({ un: "9902", klasse: "", vg: "" })); e = a.offen[0].e; assert.deepEqual([e.klasse, e.vg], ["8", ""]); assert.match(gr(a), /2 Einträge/); assert.doesNotMatch(gr(a), /Klasse nicht belegt/); assert.equal(a.regulaer.a.gesamt.summe.de(), "0,000");
+  // mehrere Einträge: gemeinsame Klasse steht fest, Verpackungsgruppe nicht; Tonnen je Klasse zählen, Hinweis bleibt
+  a = aw(pos({ un: "9902", klasse: "", vg: "" })); e = a.ok[0].e; assert.deepEqual([e.klasse, e.vg], ["8", ""]); assert.match(e.info.join(), /2 Einträge/); assert.equal(a.regulaer.a.gesamt.summe.de(), "1,000");
+  // Sonderhinweis in einem der möglichen Einträge: Auswahl bleibt nötig
+  a = auswerten({ kunde, jahr: 2025, positionen: [pos({ un: "9906", klasse: "", vg: "" })], listen: [L("ADR", "2025", "2025-01-01", "2026-12-31", [E("9906", "3", "II"), E("9906", "3", "III", "3", { hinweis: "BEFÖRDERUNG VERBOTEN" })])] }); assert.match(gr(a), /bitte auswählen/);
   // verschiedene Klassen: nichts ergänzen
   const l2 = [L("ADR", "2025", "2025-01-01", "2026-12-31", [E("9905", "3", "II"), E("9905", "8", "II")])]; a = auswerten({ kunde, jahr: 2025, positionen: [pos({ un: "9905", klasse: "", vg: "" })], listen: l2 }); assert.equal(a.offen[0].e.klasse, ""); assert.match(gr(a), /Klasse nicht belegt/);
   // nie auf eine andere Vorschrift übertragen
@@ -84,4 +86,25 @@ test("Ergänzung aus der Stoffliste: gekennzeichnet, Beleg bleibt unverändert",
   a = aw(pos({ klasse: "8", vg: "", benennung: "" })); assert.deepEqual(a.offen[0].e.ergaenzt, {});
   // unlesbare Belegangabe wird nicht überdeckt
   a = aw(pos({ vg: "", hinweise: [{ code: "unlesbar:vg", text: "VG unlesbar" }] })); assert.equal(a.offen[0].e.ergaenzt.vg, undefined);
+});
+test("Jahresliste ohne Datum: automatisch geprüft, Datum wird nicht erfunden", async () => {
+  const z = o => pos({ datum: "", belegnr: "", klasse: "", quelle: { belegId: "J", zeile: 2 }, herkunft: {}, ...o });
+  let a = aw(z({}), z({ un: "9902", vg: "III", benennung: "Anders" })); assert.equal(a.ok.length, 2); assert.equal(a.alle[0].p.datum, ""); assert.equal(a.ok[0].e.klasse, "3"); assert.match(a.ok[0].e.info.join(), /Geschäftsjahr 2025/);
+  // fehlende Richtung und Einheit bleiben offen, Klasse wird trotzdem ergänzt
+  a = aw(z({ richtung: "", einheit: "" })); assert.equal(a.offen[0].e.klasse, "3"); assert.match(gr(a), /versendet oder empfangen/); assert.match(gr(a), /Einheit fehlt/); assert.doesNotMatch(gr(a), /datum|Klasse/);
+  // hat die Datei Datumsangaben, ist ein einzelnes fehlendes Datum ein Fehler
+  a = aw(z({}), pos({ quelle: { belegId: "J", zeile: 3 }, herkunft: { datum: "Beleg" } })); assert.match(gr(a), /datum fehlt/);
+  a = aw(z({ hinweise: [{ code: "unlesbar:datum", text: "Datum unlesbar" }] })); assert.match(gr(a), /datum fehlt/);
+  // von Hand erfasst: Datum bleibt Pflicht
+  assert.match(gr(aw(z({ quelle: {} }))), /datum fehlt/);
+  // Geschäftsjahr über zwei Ausgaben: gleiche Einträge ok, abweichende offen, Lücke offen
+  const l27 = k => L("ADR", "2027", "2027-01-01", "2028-12-31", [E("9901", k, "II")]), k7 = { ...kunde, gjBeginnMonat: 7 }, f = l => auswerten({ kunde: k7, jahr: 2027, positionen: [z({ jahr: 2027 })], listen: l });
+  assert.equal(f([listen[0], l27("3")]).ok.length, 1); assert.match(gr(f([listen[0], l27("8")])), /mehrere Ausgaben/); assert.match(gr(f([listen[0]])), /nicht vollständig/);
+  // gleiche Menge, anderes Produkt: nicht doppelt; gleiches Produkt: doppelt
+  assert.equal(aw(z({ benennung: "A" }), z({ benennung: "B" })).duplikate.size, 0); assert.equal(aw(z({ benennung: "A" }), z({ benennung: "A" })).duplikate.size, 1);
+});
+test("Einheit und Mengenart aus der Spaltenüberschrift", async () => {
+  const { einheitAusKopf: h, mengenartAusKopf: m } = await import("../js/tabelle.js");
+  assert.deepEqual(["Menge (kg)", "Nettogewicht in t", "Menge [l]", "Gewicht kg", "Menge", "Nettogewicht", "Gesamt"].map(h), ["kg", "t", "l", "kg", "", "", ""]);
+  assert.deepEqual(["Nettogewicht", "Brutto kg", "Netto/Brutto", "Menge"].map(m), ["netto", "brutto", "", ""]);
 });

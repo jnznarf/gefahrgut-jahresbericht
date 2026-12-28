@@ -33,30 +33,33 @@ export function eintraegeZu(liste, un) {
 const sig = es => es.map(e => [hauptklasse(e.klasse), e.code, e.vg, e.bk, e.hinweis].join("|")).sort().join("#");
 
 /** Stoffzuordnung für einen Verkehrsträger */
-export function stoff(p, modus, listen) {
+export function stoff(p, modus, listen, gj) { // gj nur bei Jahreslisten: Zeitraum statt Einzeldatum
   const G = []; const kurz = VERKEHR[modus].kurz;
   const g = (code, text) => G.push({ code: code + ":" + modus, text });
-  if (!p.datum || !p.un) return { gruende: G, eintraege: [] };
+  if ((!p.datum && !gj) || !p.un) return { gruende: G, eintraege: [] };
+  const wann = p.datum ? `den ${datumDe(p.datum)}` : `das Geschäftsjahr ${gj.name}`;
   const alle = listen.filter(l => l.vorschrift === modus);
-  const guelt = alle.filter(l => l.von <= p.datum && p.datum <= l.bis).sort((a, b) => b.von.localeCompare(a.von));
-  const ueber = alle.filter(l => l.bis < p.datum && l.uebergangBis && p.datum <= l.uebergangBis);
+  const von = p.datum || gj.von, bis = p.datum || gj.bis;
+  const guelt = alle.filter(l => l.von <= bis && von <= l.bis).sort((a, b) => b.von.localeCompare(a.von));
+  const ueber = alle.filter(l => p.datum && l.bis < p.datum && l.uebergangBis && p.datum <= l.uebergangBis);
   const moeglich = [...guelt, ...ueber];
   const wahl = p.stoff?.[modus];
   let liste = wahl?.listeId && moeglich.find(l => l.id === wahl.listeId);
   if (!liste) liste = guelt[0];
-  if (!liste) { g("keine_liste", `Keine Stoffliste ${kurz} für den ${datumDe(p.datum)} hinterlegt – ${NN}`); return { gruende: G, eintraege: [], moeglich }; }
+  if (!liste) { g("keine_liste", `Keine Stoffliste ${kurz} für ${wann} hinterlegt – ${NN}`); return { gruende: G, eintraege: [], moeglich }; }
+  if (!p.datum && (guelt.at(-1).von > von || guelt[0].bis < bis)) g("keine_liste", `Die Stofflisten ${kurz} decken das Geschäftsjahr ${gj.name} nicht vollständig ab – ${NN}`);
   const eintraege = eintraegeZu(liste, p.un);
   if (moeglich.length > 1 && !wahl?.listeId && moeglich.some(l => sig(eintraegeZu(l, p.un)) !== sig(eintraege)))
-    g("uebergang", `Am ${datumDe(p.datum)} sind mehrere Ausgaben ${kurz} anwendbar und unterscheiden sich für UN ${p.un} – bitte Ausgabe wählen`);
+    g("uebergang", `Für ${wann} sind mehrere Ausgaben ${kurz} anwendbar und unterscheiden sich für UN ${p.un} – bitte Ausgabe wählen`);
   if (!eintraege.length) { g("un_unbekannt", `UN ${p.un} steht nicht in der Stoffliste ${kurz} ${liste.ausgabe} – ${NN}`); return { liste, eintraege, gruende: G, moeglich }; }
   const hk = hauptklasse(p.klasse);
-  let eintrag = wahl && wahl.nr !== undefined && wahl.listeId === liste.id ? eintraege.find(e => e.nr === wahl.nr) : null;
+  let offeneWahl = "", eintrag = wahl && wahl.nr !== undefined && wahl.listeId === liste.id ? eintraege.find(e => e.nr === wahl.nr) : null;
   if (!eintrag) {
     if (eintraege.length === 1) eintrag = eintraege[0];
     else {
       const passt = eintraege.filter(e => (!p.vg || e.vg === p.vg) && (!hk || hauptklasse(e.klasse) === hk));
       if (p.vg && passt.length === 1) eintrag = passt[0]; // Verpackungsgruppe aus dem Beleg bestimmt den Eintrag eindeutig
-      else g("mehrere", `UN ${p.un} hat ${eintraege.length} Einträge in ${kurz} ${liste.ausgabe} – bitte auswählen`);
+      else offeneWahl = `UN ${p.un} hat ${eintraege.length} Einträge in ${kurz} ${liste.ausgabe}`;
     }
   }
   if (hk && !eintraege.some(e => hauptklasse(e.klasse) === hk) || (hk && eintrag && hauptklasse(eintrag.klasse) !== hk))
@@ -71,17 +74,27 @@ export function stoff(p, modus, listen) {
   const gleich = f => { const w = new Set(inFrage.map(f)); return w.size === 1 ? [...w][0] || "" : ""; };
   const widerspruch = G.some(x => /_abweichend:/.test(x.code)); // dann kann auch die UN-Nummer falsch sein: nichts ergänzen
   const fest = widerspruch ? {} : { klasse: gleich(e => hauptklasse(e.klasse)), vg: gleich(e => e.vg), benennung: gleich(e => e.name) };
-  return { liste, eintraege, eintrag, gruende: G, moeglich, fest, fundstelle: [...new Set(inFrage.map(e => e.fundstelle).filter(Boolean))].join("; ") };
+  // Gleiche Klasse in allen möglichen Einträgen: Tonnen je Klasse stehen fest, die Auswahl ist nur ein Hinweis. Sonst muss gewählt werden.
+  const info = [];
+  if (offeneWahl) { if (fest.klasse && !inFrage.some(e => e.hinweis)) info.push(`${offeneWahl}, alle mit Klasse ${fest.klasse}; ${fest.vg || inFrage.every(e => !e.vg) ? "Eintrag" : "Verpackungsgruppe"} nicht eindeutig`); else g("mehrere", `${offeneWahl} – bitte auswählen`); }
+  return { liste, eintraege, eintrag, gruende: G, info, moeglich, fest, fundstelle: [...new Set(inFrage.map(e => e.fundstelle).filter(Boolean))].join("; ") };
 }
 /** Bezeichnung der Quelle einer Ergänzung */
 export const listenName = s => `${VERKEHR[s.liste.vorschrift].kurz} ${s.liste.ausgabe}${s.liste.vorschrift === "ADR" ? ", Tabelle A" : ", Stoffliste"}`;
 
+/** Belege (Tabellen), die für keine Zeile ein Datum enthalten: Jahreslisten. Es gilt das beim Import gewählte Geschäftsjahr. */
+export function jahreslisten(pos) {
+  const m = new Map();
+  for (const p of pos) if (p.quelle?.zeile) { const k = p.quelle.belegId || "", hat = p.herkunft?.datum === "Beleg" || (p.hinweise || []).some(h => h.code === "unlesbar:datum"); m.set(k, (m.get(k) ?? true) && !hat); }
+  return p => !p.datum && !!p.quelle?.zeile && m.get(p.quelle.belegId || "") === true;
+}
 /** Vollständige Prüfung. ctx: {listen, gj:{von,bis}, duplikate:Map(id→Nr.)} */
 export function pruefe(p, ctx) {
   const G = []; const g = (code, text, hart = false) => G.push({ code, text, hart });
-  const st = {};
-  for (const m of p.verkehr || []) st[m] = stoff(p, m, ctx.listen);
-  if (!p.datum) g("datum", "Beförderungsdatum fehlt oder ist nicht lesbar", true);
+  const st = {}, info = [], zeitraum = !!ctx.gj && !!ctx.jahresliste?.(p);
+  for (const m of p.verkehr || []) { st[m] = stoff(p, m, ctx.listen, zeitraum ? ctx.gj : null); info.push(...(st[m].info || [])); }
+  if (zeitraum) info.push(`Jahresliste ohne Einzeldatum: Geschäftsjahr ${ctx.gj.name}`);
+  else if (!p.datum) g("datum", "Beförderungsdatum fehlt oder ist nicht lesbar", true);
   else if (ctx.gj && (p.datum < ctx.gj.von || p.datum > ctx.gj.bis)) g("gj", `Datum ${datumDe(p.datum)} liegt außerhalb des Geschäftsjahres`, true);
   if (!p.richtung) g("richtung", "Nicht belegt, ob versendet oder empfangen", true);
   if (!p.verkehr?.length) g("verkehr", "Verkehrsträger nicht belegt", true);
@@ -111,7 +124,7 @@ export function pruefe(p, ctx) {
   if (e?.volumen !== undefined && !p.dichte) g("dichte", `Menge in ${p.einheit} ohne belegte Dichte – ${NN}`, true);
   if (e?.volumen !== undefined && p.dichte && klasse === "2") g("gas_liter", "Gase: Literangabe kann der Fassungsraum des Gefäßes sein – Masse prüfen");
   if (!p.mengenart) g("mengenart", "Nicht belegt, ob netto, brutto oder Nettoexplosivstoffmasse");
-  if (!p.benennung && !ergaenzt.benennung) g("benennung", "Benennung fehlt");
+  if (!p.benennung && !ergaenzt.benennung) { if ((p.verkehr || []).some(m => st[m].eintraege.length)) info.push("Benennung nicht belegt"); else g("benennung", "Benennung fehlt"); }
   if (p.art === "1136" && !(p.verkehr || []).includes("ADR")) g("art_1136", "1.1.3.6 ADR ohne Verkehrsträger Straße");
   if (ctx.duplikate?.has(p.id)) g("duplikat", `Möglicher doppelter Beleg (wie Nr. ${ctx.duplikate.get(p.id)})`);
   for (const h of p.hinweise || []) g(h.code, h.text, !!h.hart);
@@ -120,7 +133,7 @@ export function pruefe(p, ctx) {
   const hart = G.some(x => x.hart);
   const bestaetigt = !!b && !hart && b.fp === fp && G.every(x => b.codes.includes(x.code));
   const geprueft = !G.length || bestaetigt;
-  return { gruende: G, hart, status: geprueft ? "geprueft" : "offen", bestaetigt: bestaetigt && G.length > 0, t, klasse, klasseJe, vg: p.vg || ergaenzt.vg?.wert || "", benennung: p.benennung || ergaenzt.benennung?.wert || "", ergaenzt, stoffe: st, fp };
+  return { gruende: G, info, zeitraum, hart, status: geprueft ? "geprueft" : "offen", bestaetigt: bestaetigt && G.length > 0, t, klasse, klasseJe, vg: p.vg || ergaenzt.vg?.wert || "", benennung: p.benennung || ergaenzt.benennung?.wert || "", ergaenzt, stoffe: st, fp };
 }
 function fingerabdruck(p, st) {
   return JSON.stringify([p.datum, p.richtung, p.verkehr, p.un, p.klasse, p.vg, p.menge, p.einheit, p.mengenart, p.dichte, p.art,
@@ -136,7 +149,7 @@ export function findeDuplikate(pos) {
   const m = new Map(), dup = new Map();
   for (const p of [...pos].sort((a, b) => a.lfd - b.lfd)) {
     if (!p.un || !p.menge) continue;
-    const k = [p.belegnr.trim().toLowerCase(), p.datum, p.un, p.menge, p.einheit, p.richtung, p.vg].join("|");
+    const k = [p.belegnr.trim().toLowerCase(), p.datum, p.un, p.menge, p.einheit, p.richtung, p.vg, p.belegnr.trim() && p.datum ? "" : p.benennung.trim().toLowerCase()].join("|");
     if (m.has(k)) dup.set(p.id, m.get(k)); else m.set(k, p.lfd);
   }
   return dup;
