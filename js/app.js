@@ -7,11 +7,12 @@ import * as tab from "./tabelle.js";
 import * as ki from "./ki.js";
 import { alleDiagramme, alsPng } from "./diagramme.js";
 import * as ber from "./bericht.js";
+import * as bau from "./bausteine.js";
 import { herunterladen, dateiname, pdfOeffnen } from "./laden.js";
 
-export const APP_VERSION = "1.7.0";
+export const APP_VERSION = "1.8.0";
 const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const S = { kunden: [], berichte: [], positionen: [], belege: [], stofflisten: [], profile: [], wissen: [], einst: { id: "app" }, kundeId: "", jahr: new Date().getFullYear() - 1, filter: "offen", suche: "", menge: 150, wahl: new Set(), entwurf: null, vorgabe: { richtung: "", verkehr: [], mengenart: "", einheit: "" } };
+const S = { kunden: [], berichte: [], positionen: [], belege: [], stofflisten: [], profile: [], wissen: [], bausteine: [], einst: { id: "app" }, kundeId: "", jahr: new Date().getFullYear() - 1, filter: "offen", suche: "", menge: 150, wahl: new Set(), entwurf: null, vorgabe: { richtung: "", verkehr: [], mengenart: "", einheit: "" } };
 const kunde = () => S.kunden.find(k => k.id === S.kundeId);
 const zahlDe = s => s ? Dez.von(s).toString().replace(".", ",") : "";
 const opt = (o, w, leer) => (leer !== undefined ? `<option value="">${esc(leer)}</option>` : "") + Object.entries(o).map(([k, t]) => `<option value="${esc(k)}"${k === String(w ?? "") ? " selected" : ""}>${esc(t)}</option>`).join("");
@@ -36,6 +37,7 @@ const jahre = () => mehrjahre({ kunde: kunde(), positionen: S.positionen, listen
 const bmap = () => new Map(S.belege.map(b => [b.id, b]));
 async function ladeAlles() {
   [S.kunden, S.berichte, S.positionen, S.belege, S.stofflisten, S.profile, S.wissen] = await Promise.all(["kunden", "berichte", "positionen", "belege", "stofflisten", "profile", "wissen"].map(db.alle));
+  S.bausteine = (await db.hole("einstellungen", "bausteine"))?.liste || [];
   S.einst = await db.hole("einstellungen", "app") || { id: "app" };
   S.kunden.sort((a, b) => a.name.localeCompare(b.name, "de")); neu();
   if (!kunde()) S.kundeId = S.einst.letzterKunde && S.kunden.some(k => k.id === S.einst.letzterKunde) ? S.einst.letzterKunde : S.kunden[0]?.id || "";
@@ -45,7 +47,7 @@ async function speichern(store, ...o) { await db.speichere(store, ...o); neu(); 
 const merkeWahl = () => { S.einst = { ...S.einst, letzterKunde: S.kundeId, letztesJahr: S.jahr }; return db.speichere("einstellungen", S.einst); };
 
 // ───────── Navigation
-const NAV = [["start", "1. Kunde und Jahr"], ["import", "2. Belege"], ["pruefen", "3. Prüfen"], ["auswerten", "4. Auswerten"], ["bericht", "5. Bericht"], ["listen", "Stofflisten"], ["wissen", "Wissensdatenbank"], ["einstellungen", "Einstellungen"]];
+const NAV = [["start", "1. Kunde und Jahr"], ["import", "2. Belege"], ["pruefen", "3. Prüfen"], ["auswerten", "4. Auswerten"], ["bericht", "5. Bericht"], ["listen", "Stofflisten"], ["bausteine", "Textbausteine"], ["wissen", "Wissensdatenbank"], ["einstellungen", "Einstellungen"]];
 const seite = () => { const [a, b] = location.hash.slice(1).split("/"); return [NAV.some(n => n[0] === a) ? a : "start", b]; };
 function geruest() {
   const [s] = seite(), k = kunde(), n = k ? aw().offen.length : 0;
@@ -56,7 +58,7 @@ let lauf = 0;
 async function zeige(nachOben) {
   const nr = ++lauf, [s, id] = seite(); geruest(); const m = $("#inhalt"); m.className = s === "pruefen" ? "breit" : "";
   if (["import", "pruefen", "auswerten", "bericht"].includes(s) && !kunde()) { m.innerHTML = `<h1>Kein Kunde gewählt</h1><p>Legen Sie zuerst einen Kunden an.</p><a class="knopf p" href="#start">Zu Schritt 1</a>`; return; }
-  const h = await ({ start, import: importS, pruefen: id ? () => position(id) : pruefen, auswerten: auswertenS, bericht: berichtS, listen: listenS, wissen: wissenS, einstellungen: einstellungenS })[s]();
+  const h = await ({ start, import: importS, pruefen: id ? () => position(id) : pruefen, auswerten: auswertenS, bericht: berichtS, listen: listenS, bausteine: bausteineS, wissen: wissenS, einstellungen: einstellungenS })[s]();
   if (nr !== lauf) return; m.innerHTML = h; if (nachOben) { scrollTo(0, 0); $("#nav .an")?.scrollIntoView({ block: "nearest", inline: "center" }); }
   if (s === "pruefen" && id) original(S.positionen.find(p => p.id === id)).catch(fehler);
 }
@@ -296,13 +298,14 @@ const diagrammWahl = f => berichtAendern(d => { d.ohneDiagramme = f([...ohneDiag
 const TITEL = ["Verpackungen und Beförderungsarten", "Verkehrsträger und Verantwortlichkeiten", "Freistellungen und Erleichterungen, die angewendet wurden", "Verantwortlichkeiten nach GGVSEB/ADR/IMDG-Code/IATA-DGR", "Gefahrgutorganisation und Ansprechpartner", "Ausbildungsstand und Unterweisung des Personals", "Schulungsmaßnahmen", "Erreichte Teilziele im Berichtsjahr", "Überwachungsdichte", "Sicherungsplan", "24-h-Notrufnummer", "Kontrollen durch den Gefahrgutbeauftragten", "Bußgeldverfahren, Mängelberichte, meldepflichtige Ereignisse", "Unterlagen", "Vertreterregelung", "Einhaltung der Unternehmerpflichten", "Besondere Hinweise"];
 const profil = () => S.profile.find(p => p.id === kunde().profilId);
 function berichtS() {
-  const a = aw(), d = bericht(), alleD = alleDiagramme(a, jahre()), ohneD = ohneDiagramme(), pr = profil(), vorj = S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1)), u = d.unfaelle;
+  const a = aw(), d = bericht(), alleD = alleDiagramme(a, jahre()), ohneD = ohneDiagramme(), offenT = d.abschnitte.filter(x => x.pruefen && !x.geprueft).length, pr = profil(), vorj = S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1)), u = d.unfaelle;
+  const hat5 = d.abschnitte.some(x => (x.ort || "5") === "5" && x.text.trim());
   return `<h1>Jahresbericht ${a.gj.name}</h1>${offenHinweis(a)}<p>Frist: <strong>${datumDe(a.frist)}</strong>${fristText(a.frist)}</p>
   <div id="bform"><div class="karte"><h2>Kopfdaten</h2><div class="raster">${F("erstellungsdatum", "Erstellungsdatum (TT.MM.JJJJ)", datumDe(d.erstellungsdatum), { x: 'data-b inputmode="numeric"' })}${F("ort", "Ort der Unterschrift", d.ort, { x: "data-b" })}<label class="f w2">Briefkopf und Gefahrgutbeauftragter<select data-c="profil">${opt(Object.fromEntries(S.profile.map(p => [p.id, p.name])), kunde().profilId, "noch nicht gewählt")}</select></label></div>${pr ? "" : `<p style="margin-top:10px"><mark>Es ist kein Briefkopf gewählt.</mark> <a href="#einstellungen">Briefkopf anlegen</a></p>`}</div>
   <div class="karte"><h2>4. Unfälle mit Unfallbericht nach 1.8.3.6 ADR/RID/ADN</h2>${[["keine", "Kein Unfallbericht erforderlich"], ["ja", "Unfallbericht(e) erstellt"]].map(([w, t]) => `<label class="wahlk"><input type="radio" name="unfall" data-b value="${w}"${u.status === w ? " checked" : ""}>${t}</label>`).join("")}${u.status ? "" : " <mark>noch offen</mark>"}
   ${u.status === "ja" ? `${u.liste.map((x, i) => `<div class="reihe" style="margin-top:10px">${F("u:datum:" + i, "Datum", datumDe(x.datum), { x: "data-b" })}${F("u:art:" + i, "Art des Unfalls", x.art, { x: "data-b" })}<label class="f" style="flex:2 1 300px">Beschreibung<input name="u:text:${i}" data-b value="${esc(x.text)}"></label><button class="gef" data-a="unfallWeg" data-i="${i}">Entfernen</button></div>`).join("")}<button data-a="unfallNeu" style="margin-top:10px">Unfall hinzufügen</button>` : ""}</div>
-  <div class="karte"><h2>5. Sonstige Angaben zur Beurteilung der Sicherheitslage</h2>${vorj ? `<div class="reihe mitte"><button data-a="vorjahr">Texte aus dem Vorjahr übernehmen</button><small class="leise">Bitte danach auf Aktualität prüfen.</small></div>` : ""}<label class="f">Angaben${d.sonstiges.trim() ? "" : " (Pflichtfeld, noch leer)"}<textarea name="sonstiges" data-b ${d.sonstiges.trim() ? "" : 'class="gelb"'}>${esc(d.sonstiges)}</textarea></label>
-  <h3>Weitere Abschnitte</h3><datalist id="titel">${TITEL.map(t => `<option value="${esc(t)}">`).join("")}</datalist>${d.abschnitte.map((x, i) => `<div style="margin-bottom:12px"><div class="reihe">${`<label class="f">Überschrift<input name="a:titel:${i}" data-b list="titel" value="${esc(x.titel)}"></label>`}<button class="gef" data-a="abschnittWeg" data-i="${i}">Entfernen</button></div><textarea name="a:text:${i}" data-b aria-label="Text zu ${esc(x.titel)}">${esc(x.text)}</textarea></div>`).join("")}<button data-a="abschnittNeu">Abschnitt hinzufügen</button></div>
+  <div class="karte"><h2>5. Sonstige Angaben zur Beurteilung der Sicherheitslage</h2>${vorj ? `<div class="reihe mitte"><button data-a="vorjahr">Texte aus dem Vorjahr übernehmen</button><small class="leise">Bitte danach auf Aktualität prüfen.</small></div>` : ""}<label class="f">Angaben${d.sonstiges.trim() ? "" : hat5 ? " (freiwillig, weitere Abschnitte sind vorhanden)" : " (Pflichtfeld, noch leer)"}<textarea name="sonstiges" data-b ${d.sonstiges.trim() || hat5 ? "" : 'class="gelb"'}>${esc(d.sonstiges)}</textarea></label>
+  <h3>Weitere Abschnitte</h3><p class="klein leise">Platzhalter wie {Firma} oder {Jahr} füllt die App im Bericht aus. Zeilen mit „- “ werden zur Aufzählung.</p><div class="reihe mitte"><button class="p" data-a="bausteineRein">Textbausteine einfügen</button>${offenT ? `<button data-a="texteOk">Alle ${offenT} Texte bestätigen</button><mark>${offenT} noch nicht bestätigt</mark>` : ""}</div><datalist id="titel">${TITEL.map(t => `<option value="${esc(t)}">`).join("")}</datalist>${d.abschnitte.map((x, i) => `<div style="margin-bottom:12px"><div class="reihe">${`<label class="f">Überschrift<input name="a:titel:${i}" data-b list="titel" value="${esc(x.titel)}"></label>`}${Sel("a:ort:" + i, "Erscheint in", bau.ORTE, x.ort || "5", undefined, "data-b")}<button class="gef" data-a="abschnittWeg" data-i="${i}">Entfernen</button></div>${x.hinweis ? `<p class="klein leise">Hinweis: ${esc(x.hinweis)}</p>` : ""}<textarea name="a:text:${i}" data-b aria-label="Text zu ${esc(x.titel)}"${x.pruefen && !x.geprueft ? ' class="gelb"' : ""} style="min-height:${Math.min(320, 60 + 22 * (x.text.length / 90 + x.text.split("\n").length))}px">${esc(x.text)}</textarea>${bau.felder(x.text).length ? `<div class="kreuze">${bau.felder(x.text).map((f, k) => `<label class="wahlk"><input type="checkbox" data-c="kreuz" data-i="${i}" data-k="${k}"${f.an ? " checked" : ""}>${esc(f.name)}</label>`).join("")}</div>` : ""}${x.pruefen ? `<label class="wahlk"><input type="checkbox" data-c="textOk" data-i="${i}"${x.geprueft ? " checked" : ""}>Text trifft für ${esc(a.gj.name)} zu</label>` : ""}</div>`).join("")}<button data-a="abschnittNeu">Abschnitt hinzufügen</button></div>
   <div class="karte"><h2>6. Beförderungen nach 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code</h2>${[["ja", "beteiligt"], ["nein", "nicht beteiligt"]].map(([w, t]) => `<label class="wahlk"><input type="radio" name="sicherung" data-b value="${w}"${d.sicherung.status === w ? " checked" : ""}>${t}</label>`).join("")}${d.sicherung.status ? "" : " <mark>noch offen</mark>"}<label class="f">Ergänzung (freiwillig)<textarea name="sicherungText" data-b style="min-height:70px">${esc(d.sicherung.text)}</textarea></label></div></div>
   <div class="karte" id="dwahl"><h2>7. Diagramme im Bericht</h2><p class="klein leise">Nur angehakte Diagramme erscheinen in Word, PDF und Vorschau. Die Auswahl gilt für diesen Kunden und wird im nächsten Geschäftsjahr übernommen.</p><div class="dwahl">${alleD.map(x => `<label class="${x.leer ? "leer" : ""}"><span><input type="checkbox" data-c="diagramm" value="${x.id}"${!x.leer && !ohneD.includes(x.id) ? " checked" : ""}${x.leer ? " disabled" : ""}>${esc(x.titel)}${x.leer ? " <small>(keine Daten, erscheint nicht)</small>" : ""}</span>${x.leer ? "" : x.svg}</label>`).join("")}</div><div class="reihe mitte" style="margin:12px 0 0"><button data-a="diagrammeAlle">Alle auswählen</button><button data-a="diagrammeKeine">Keine</button></div></div>
   <div class="karte"><h2>Export</h2><div class="reihe mitte"><button class="p" data-a="export" data-t="docx">Word</button><button class="p" data-a="export" data-t="pdf">PDF</button><button data-a="export" data-t="xlsx">Rohdaten als Excel</button></div><p class="klein leise" style="margin:0">Leere Pflichtfelder erscheinen im Bericht gelb als „[ERGÄNZEN: …]“.</p></div>
@@ -319,6 +322,37 @@ async function exportiere(t) {
   if (t === "xlsx") return herunterladen(await ber.alsExcel(a, bmap()), name + "_Rohdaten.xlsx");
   const bl = ber.berichtBloecke({ a, bericht: bericht(), profil: pr, belege: bmap(), bilder: await ber.bilderPng(berichtDiagramme(a)) }), titel = `Jahresbericht ${a.gj.name} – ${a.kunde.name}`;
   herunterladen(await (t === "pdf" ? ber.alsPdf : ber.alsWord)(bl, pr, titel), name + "." + t);
+}
+
+// ───────── Textbausteine
+const bausteineSpeichern = async l => { await db.speichere("einstellungen", { id: "bausteine", liste: l }); S.bausteine = l; await zeige(); };
+function bausteineS() {
+  const l = S.bausteine, v = [...new Set(l.map(b => b.variante))];
+  return `<h1>Textbausteine</h1><p>Eigene Texte für den Bericht. Sie bleiben auf diesem Gerät und sind in der Sicherung enthalten.</p><div class="karte"><div class="reihe mitte"><label class="knopf p">Bausteindatei importieren<input type="file" data-c="bausteine" accept=".json,application/json" hidden></label><button data-a="bsNeu">Neuer Baustein</button>${l.length ? `<button data-a="bsExport">Als Datei speichern</button>` : ""}</div>
+  <p class="klein leise">Platzhalter: ${Object.entries(bau.PLATZHALTER).map(([k, t]) => `<strong>{${k}}</strong> ${esc(t)}`).join(" · ")}. „- “ am Zeilenanfang ergibt eine Aufzählung, „[ ] Text“ ein Ankreuzfeld.</p></div>
+  ${l.length ? v.map(x => `<div class="karte"><h2>${esc(x)}</h2><ul class="liste">${l.filter(b => b.variante === x).map(b => `<li><span><strong>${esc(b.titel)}</strong><br><small class="leise">${esc(bau.ORTE[b.ort])}${b.pruefen ? " · je Bericht zu bestätigen" : ""}</small><br><small>${esc(b.text.slice(0, 130))}${b.text.length > 130 ? " …" : ""}</small></span><button data-a="bsEdit" data-id="${esc(b.id)}">Bearbeiten</button><button class="gef" data-a="bsWeg" data-id="${esc(b.id)}">Löschen</button></li>`).join("")}</ul></div>`).join("") : `<div class="karte"><p>Noch keine Textbausteine vorhanden.</p></div>`}`;
+}
+async function bausteineLesen(file) {
+  const n = bau.lies(await file.text()), da = n.filter(b => S.bausteine.some(x => x.id === b.id)).length;
+  const ersetzen = da > 0 && await frage(`${da} dieser Bausteine sind schon vorhanden. Durch die Fassung aus der Datei ersetzen? Bei „Abbrechen“ bleiben Ihre Fassungen, nur neue kommen dazu.`, "Ersetzen"), m = bau.mische(S.bausteine, n, ersetzen);
+  await bausteineSpeichern(m.liste); melde(`${m.dazu} Bausteine hinzugefügt${m.ersetzt ? `, ${m.ersetzt} ersetzt` : ""}.`);
+}
+async function bausteinDialog(b) {
+  const r = await dialog(`<h2>Textbaustein</h2><div class="raster">${F("titel", "Überschrift", b.titel || "", { x: "required" })}${F("variante", "Gruppe", b.variante || "Allgemein")}${Sel("ort", "Erscheint in", bau.ORTE, b.ort || "5")}</div><label class="f" style="margin-top:12px">Text<textarea name="text" required style="min-height:260px">${esc(b.text || "")}</textarea></label><label class="wahlk"><input type="checkbox" name="pruefen"${b.pruefen === false ? "" : " checked"}>In jedem Bericht bestätigen lassen (enthält Aussagen zum Kunden oder Jahr)</label>`, [["", "Abbrechen"], ["ok", "Speichern", "p"]]);
+  if (r.wert !== "ok") return; const d = r.daten, n = { id: b.id || db.neueId(), titel: d.titel.trim(), variante: d.variante.trim() || "Allgemein", ort: d.ort, text: d.text.replace(/\r/g, "").trim(), pruefen: !!d.pruefen, hinweis: b.hinweis || "" };
+  if (!n.titel || !n.text) throw new Error("Bitte Überschrift und Text eingeben.");
+  await bausteineSpeichern(b.id ? S.bausteine.map(x => x.id === b.id ? n : x) : [...S.bausteine, n]);
+}
+async function bausteineRein() {
+  if (!S.bausteine.length) { if (await frage("Es sind noch keine Textbausteine vorhanden. Jetzt eine Bausteindatei importieren?", "Zu den Textbausteinen")) location.hash = "bausteine"; return; }
+  const da = new Set(bericht().abschnitte.map(x => x.baustein)), v = [...new Set(S.bausteine.map(b => b.variante))], wahl = Object.fromEntries(v.filter(x => x !== "Allgemein").map((x, i) => [String(i), "Allgemein und " + x]));
+  const p = dialog(`<h2>Textbausteine einfügen</h2>${v.length > 1 ? Sel("vor", "Vorauswahl", wahl, "", "nur Allgemein") : ""}<div class="bwahl">${v.map(x => `<h3>${esc(x)}</h3>${S.bausteine.filter(b => b.variante === x).map(b => `<label class="wahlk"><input type="checkbox" name="b:${esc(b.id)}" data-v2="${esc(x)}"${da.has(b.id) ? " disabled" : x === "Allgemein" ? " checked" : ""}>${esc(b.titel)}${da.has(b.id) ? " <small>(schon im Bericht)</small>" : ""}</label>`).join("")}`).join("")}</div>`, [["", "Abbrechen"], ["ok", "Einfügen", "p"]]);
+  const s = $("#dialog [name=vor]"); if (s) s.onchange = () => { const n = s.value === "" ? "" : wahl[s.value].slice("Allgemein und ".length); for (const c of document.querySelectorAll("#dialog [data-v2]")) if (!c.disabled) c.checked = c.dataset.v2 === "Allgemein" || c.dataset.v2 === n; };
+  const r = await p; if (r.wert !== "ok") return; const neu = S.bausteine.filter(b => r.daten["b:" + b.id]); if (!neu.length) return;
+  // Reihenfolge der Bausteinliste beibehalten, eigene Abschnitte bleiben vorne
+  const nr = x => { const i = S.bausteine.findIndex(b => b.id === x.baustein); return x.baustein && i >= 0 ? i : -1; };
+  await berichtAendern(d => { d.abschnitte.push(...neu.map(b => ({ baustein: b.id, titel: b.titel, ort: b.ort, text: b.text, pruefen: b.pruefen, geprueft: false, hinweis: b.hinweis }))); d.abschnitte.sort((x, y) => nr(x) - nr(y)); });
+  melde(`${neu.length} Texte eingefügt.`);
 }
 
 // ───────── Stofflisten
@@ -420,9 +454,12 @@ const A = {
   als1136: async d => { const z = d.ids.split(",").map(pos); if (!await frage(`${z.length} Positionen als nach 1.1.3.6 ADR befördert zuordnen? Sie zählen dann nur noch in Abschnitt C.`, "Bestätigen")) return; const n = z.map(p => ({ ...p, art: "1136", herkunft: { ...p.herkunft, art: "Eingabe (Punkteberechnung bestätigt)" } })); await speichern("positionen", ...n); z.forEach((p, i) => Object.assign(p, n[i])); neu(); await zeige(); },
   blaettern: d => { ansicht.seite += +d.r; return seite()[0] === "wissen" ? wAnsicht() : original(pos(seite()[1])); }, zoom: () => { ansicht.gross = !ansicht.gross; return seite()[0] === "wissen" ? wAnsicht() : original(pos(seite()[1])); },
   png: async d => { const x = diag[d.i], a = aw(); herunterladen(await alsPng(x), dateiname(`${a.kunde.name}_${a.gj.name.replace("/", "-")}_${x.id}.png`)); },
+  bausteineRein, texteOk: () => berichtAendern(d => { for (const x of d.abschnitte) if (x.pruefen) x.geprueft = true; }),
+  bsNeu: () => bausteinDialog({}), bsEdit: d => bausteinDialog(S.bausteine.find(b => b.id === d.id)), bsWeg: async d => { const b = S.bausteine.find(x => x.id === d.id); if (await frage(`Textbaustein „${b.titel}“ löschen? Bereits eingefügte Texte in Berichten bleiben erhalten.`, "Löschen", true)) await bausteineSpeichern(S.bausteine.filter(x => x !== b)); },
+  bsExport: () => herunterladen(new Blob([bau.schreibe(S.bausteine)], { type: "application/json" }), "Gefahrgut-Textbausteine.json"),
   diagrammeAlle: () => diagrammWahl(() => []), diagrammeKeine: () => diagrammWahl(() => alleDiagramme(aw(), jahre()).filter(x => !x.leer).map(x => x.id)),
   export: d => exportiere(d.t), unfallNeu: () => berichtAendern(d => d.unfaelle.liste.push({ datum: "", art: "", text: "" })), unfallWeg: x => berichtAendern(d => d.unfaelle.liste.splice(+x.i, 1)), abschnittNeu: () => berichtAendern(d => d.abschnitte.push({ titel: "", text: "" })), abschnittWeg: x => berichtAendern(d => d.abschnitte.splice(+x.i, 1)),
-  vorjahr: async () => { const v = S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1)), d = bericht(); if ((d.sonstiges.trim() || d.abschnitte.length) && !await frage("Vorhandene Texte in Abschnitt 5 durch die Texte des Vorjahres ersetzen?", "Ersetzen")) return; await berichtAendern(x => { x.sonstiges = v.sonstiges; x.abschnitte = structuredClone(v.abschnitte); x.ort ||= v.ort; }); },
+  vorjahr: async () => { const v = S.berichte.find(b => b.id === S.kundeId + ":" + (S.jahr - 1)), d = bericht(); if ((d.sonstiges.trim() || d.abschnitte.length) && !await frage("Vorhandene Texte in Abschnitt 5 durch die Texte des Vorjahres ersetzen?", "Ersetzen")) return; await berichtAendern(x => { x.sonstiges = v.sonstiges; x.abschnitte = structuredClone(v.abschnitte).map(b => b.pruefen ? { ...b, geprueft: false } : b); x.ort ||= v.ort; }); },
   listeOk, listeAb: () => { listenEntwurf = null; return zeige(true); }, listeWeg: async d => { const l = S.stofflisten.find(x => x.id === d.id); if (!await frage(`${VERKEHR[l.vorschrift].kurz} ${l.ausgabe} löschen? Betroffene Positionen werden wieder offen.`, "Löschen", true)) return; await db.loesche("stofflisten", d.id); S.stofflisten = S.stofflisten.filter(x => x !== l); neu(); await zeige(); },
   wSeite: d => wSeite(d.id, +d.s), wWeg: async d => { if (!await frage(`„${S.wissen.find(w => w.id === d.id).titel}“ löschen?`, "Löschen", true)) return; await db.gemeinsam([{ store: "wissen", del: [d.id] }, { store: "dateien", del: [d.id] }]); S.wissen = S.wissen.filter(w => w.id !== d.id); await zeige(); },
   profilNeu: () => profilDialog({}), profilEdit: d => profilDialog(S.profile.find(p => p.id === d.id)), profilWeg: async d => { if (!await frage("Briefkopf löschen?", "Löschen", true)) return; await db.loesche("profile", d.id); S.profile = S.profile.filter(p => p.id !== d.id); await zeige(); },
@@ -431,6 +468,8 @@ const A = {
 };
 const C = {
   kunde: async e => { S.kundeId = e.value; S.wahl.clear(); neu(); await merkeWahl(); await zeige(); }, jahr: async e => { S.jahr = +e.value; S.wahl.clear(); neu(); await merkeWahl(); await zeige(); },
+  bausteine: e => bausteineLesen(e.files[0]),
+  kreuz: e => berichtAendern(d => { const x = d.abschnitte[+e.dataset.i]; x.text = bau.umschalten(x.text, +e.dataset.k); }), textOk: e => berichtAendern(d => { d.abschnitte[+e.dataset.i].geprueft = e.checked; }),
   diagramm: e => diagrammWahl(o => e.checked ? o.filter(x => x !== e.value) : [...o, e.value]),
   tabelle: e => tabelleGewaehlt(e.files[0]), pdfDateien: e => pdfGewaehlt([...e.files]), kiDateien: e => kiStart([...e.files]), stoffliste: e => stofflisteGewaehlt(e.files[0]), wissen: e => wissenDazu([...e.files]), einspielen: e => einspielen(e.files[0]),
   filter: e => { S.filter = e.value; S.menge = 150; S.wahl.clear(); return zeige(); }, suche: e => { S.suche = e.value; return zeige(); }, wsuche: e => { wSuche = e.value; return zeige(); },

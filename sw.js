@@ -1,5 +1,5 @@
 // Offline-Betrieb: alle Programmdateien werden beim ersten Laden vollständig gespeichert.
-const VERSION = "gj-1.7.0";
+const VERSION = "gj-1.8.0";
 const DATEIEN = ["./",
   "manifest.webmanifest",
   "css/app.css",
@@ -8,6 +8,7 @@ const DATEIEN = ["./",
   "icons/icon-512.png",
   "js/app.js",
   "js/auswertung.js",
+  "js/bausteine.js",
   "js/bericht.js",
   "js/db.js",
   "js/dezimal.js",

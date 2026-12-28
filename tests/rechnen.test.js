@@ -150,3 +150,15 @@ test("Versendet inklusive empfangen: Menge zählt in beiden Spalten und in der S
   assert.deepEqual([s.versendet.de(), s.empfangen.de(), s.summe.de()], ["6,500", "5,500", "12,000"]); assert.equal(a.regulaer.b.ADR.gesamt.summe.de(), "12,000");
   assert.equal(a.stufe.t.de(), "12,000"); assert.equal(a.stufe.klassen.gesamt.summe.de(), "12,000"); assert.equal(a.stufe.tMitC.de(), "12,600"); assert.equal(a.sonder.LQ.a.gesamt.summe.de(), "0,600");
 });
+test("Textbausteine: Platzhalter, Ankreuzfelder, Bestätigung", async () => {
+  const b = await import("../js/bausteine.js"), w = { Firma: "Test GmbH", Jahr: "2025" };
+  assert.equal(b.einsetzen("{Firma} {Jahr} {Ort}", w), "Test GmbH 2025 [ERGÄNZEN: PLZ und Ort des Kunden]");
+  const t = "Start {Firma}\n- eins\n- zwei [ERGÄNZEN: Datum]\nStraße: [x] Stück [ ] Tank\nSee: [ ] Stück [ ] Tank\n[ ] Absender\n[X] Empfänger", bl = b.bloecke(t, w);
+  assert.deepEqual(bl.map(x => x.typ), ["p", "liste", "tab", "tab"]); assert.equal(bl[1].punkte[1][1].gelb, true); assert.deepEqual(bl[2].zeilen.map(z => z.map(c => c.t ?? c)), [["Straße", "X", "–"], ["See", "–", "–"]]); assert.deepEqual(bl[3].zeilen.map(z => z[1].t), ["–", "X"]);
+  assert.deepEqual(b.felder(t).map(x => x.name), ["Straße – Stück", "Straße – Tank", "See – Stück", "See – Tank", "Absender", "Empfänger"]); assert.equal(b.felder(b.umschalten(t, 4))[4].an, true); assert.equal(b.umschalten(b.umschalten(t, 1), 1), t);
+  const x = { id: "a", titel: "T", text: "Text", ort: "1" }; assert.equal(b.lies(b.schreibe([x]))[0].pruefen, true); assert.throws(() => b.lies('{"format":"gefahrgut-jahresbericht"}'), /Sicherung/); assert.throws(() => b.lies("x"), /nicht lesbar/);
+  assert.deepEqual([b.mische([x], [{ ...x, text: "neu" }, { ...x, id: "b" }], false)].map(m => [m.dazu, m.ersetzt, m.liste[0].text])[0], [1, 0, "Text"]); assert.equal(b.mische([x], [{ ...x, text: "neu" }], true).liste[0].text, "neu");
+  const h = o => alsHtml(berichtBloecke({ a: aw(pos({})), bericht: { erstellungsdatum: "", ort: "", unfaelle: {}, sonstiges: "", sicherung: {}, abschnitte: [{ titel: "Eigenes", text: "für {Jahr} und {Folgejahr}", ort: "5", pruefen: true, ...o }] }, profil: null, belege: new Map(), bilder: [] }), String);
+  assert.match(h({}), /<mark>\[BITTE PRÜFEN: Dieser Text ist für 2025/); assert.match(h({ geprueft: true }), /für 2025 und 2026/); assert.doesNotMatch(h({ geprueft: true }), /noch nicht bestätigt/); assert.doesNotMatch(h({}), /ERGÄNZEN: sonstige/); assert.match(h({ ort: "1" }), /ERGÄNZEN: sonstige/);
+  assert.ok(h({ ort: "1" }).indexOf("Eigenes") < h({ ort: "1" }).indexOf("2. Art der"));
+});

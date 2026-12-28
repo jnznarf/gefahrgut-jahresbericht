@@ -3,6 +3,8 @@ import { Dez, datumDe, datumPlus } from "./dezimal.js";
 import { RICHTUNGEN, KLASSEN, KLASSENLISTE, MODI, VERKEHR, ARTEN, STUFEN, mengenstufe, MENGENARTEN } from "./regeln.js";
 import { docxLib, pdfMake, excelJS } from "./laden.js";
 import { alsPng } from "./diagramme.js";
+import * as bau from "./bausteine.js";
+import { geschaeftsjahr } from "./pruefung.js";
 
 export const HINWEIS_C = "Mengen in LQ (begrenzte Mengen), EQ (freigestellte Mengen) und nach 1.1.3.6 ADR sind hier NICHT enthalten. Sie stehen gesondert in Abschnitt C.";
 const r = (t, o = {}) => ({ t, ...o }), g = t => r(t, { gelb: true });
@@ -35,6 +37,9 @@ export function bloeckeAB(bl, mitHinweis) {
 export function berichtBloecke({ a, bericht: d, profil: pr, belege, bilder }) {
   const k = a.kunde, o = [], heute = d.erstellungsdatum;
   const adresse = [k.strasse, k.ort].filter(Boolean).join(", ");
+  const w = bau.werte({ kunde: k, profil: pr, jahr: a.gj.name, folgejahr: geschaeftsjahr(k, a.jahr + 1).name });
+  const eigene = ort => (d.abschnitte || []).filter(x => (x.ort || "5") === ort && (x.titel?.trim() || x.text?.trim())).flatMap(x => [H(2, x.titel || "Weitere Angabe"),
+    ...(x.pruefen && !x.geprueft ? [P(g(`[BITTE PRÜFEN: Dieser Text ist für ${a.gj.name} noch nicht bestätigt.]`))] : []), ...(x.text?.trim() ? bau.bloecke(x.text, w) : [P(fehlt(x.titel || "Text"))])]);
   // Deckblatt
   o.push({ typ: "titel", zeilen: ["Jahresbericht des Gefahrgutbeauftragten", "gemäß § 8 Abs. 5 der Gefahrgutbeauftragtenverordnung", `für das Geschäftsjahr ${a.gj.name}`] });
   o.push(P(r("Unternehmen:", { b: true })), P(pflicht(k.name, "Name des Unternehmens")), P(pflicht(k.strasse, "Straße")), P(pflicht(k.ort, "PLZ und Ort")));
@@ -50,6 +55,7 @@ export function berichtBloecke({ a, bericht: d, profil: pr, belege, bilder }) {
     ["Gefahrgutbeauftragter", [pflicht(pr?.gbName, "Name des Gefahrgutbeauftragten"), r(pr?.firma ? ", " + pr.firma : "")]],
     ["Erstellungsdatum", [heute ? r(datumDe(heute)) : fehlt("Erstellungsdatum")]], ["Frist nach § 8 Abs. 5 Satz 1 GbV", datumDe(a.frist)] ] });
   if (heute && heute > a.frist) o.push(P(g(`Das Erstellungsdatum liegt nach Ablauf der Frist (${datumDe(a.frist)}).`)));
+  o.push(...eigene("1"));
   // 2
   o.push(H(1, "2. Art der gefährlichen Güter nach Klassen"));
   const kl = a.regulaer.a.klassen.map(x => x.klasse), klC = a.sonderGesamt.a.klassen.map(x => x.klasse);
@@ -76,13 +82,15 @@ export function berichtBloecke({ a, bericht: d, profil: pr, belege, bilder }) {
   else o.push(P(fehlt("Zahl und Art der Unfälle mit Unfallbericht nach 1.8.3.6 ADR/RID/ADN")));
   // 5
   o.push(H(1, "5. Sonstige Angaben zur Beurteilung der Sicherheitslage"));
-  o.push(...(String(d.sonstiges || "").trim() ? d.sonstiges.trim().split(/\n+/).map(x => P(x)) : [P(fehlt("sonstige Angaben, die nach Auffassung des Gefahrgutbeauftragten für die Beurteilung der Sicherheitslage wichtig sind"))]));
-  for (const x of d.abschnitte || []) if (x.titel?.trim() || x.text?.trim()) o.push(H(2, x.titel || "Weitere Angabe"), ...(x.text?.trim() ? x.text.trim().split(/\n+/).map(t => P(t)) : [P(fehlt(x.titel || "Text"))]));
+  const mit5 = (d.abschnitte || []).some(x => (x.ort || "5") === "5" && x.text?.trim());
+  o.push(...(String(d.sonstiges || "").trim() ? bau.bloecke(d.sonstiges, w) : mit5 ? [] : [P(fehlt("sonstige Angaben, die nach Auffassung des Gefahrgutbeauftragten für die Beurteilung der Sicherheitslage wichtig sind"))]));
+  o.push(...eigene("5"));
   // 6
   o.push(H(1, "6. Beförderungen nach 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code"));
   const s = d.sicherung || {};
   o.push(P(s.status === "ja" ? "Das Unternehmen ist an der Beförderung gefährlicher Güter nach Abschnitt 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code beteiligt gewesen." : s.status === "nein" ? "Das Unternehmen ist an der Beförderung gefährlicher Güter nach Abschnitt 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code nicht beteiligt gewesen." : fehlt("Angabe, ob das Unternehmen an Beförderungen nach 1.10.3 ADR/RID/ADN oder 1.4.3 IMDG-Code beteiligt gewesen ist")));
   if (s.text?.trim()) o.push(...s.text.trim().split(/\n+/).map(x => P(x)));
+  o.push(...eigene("6"));
   // 7
   o.push({ typ: "umbruch" }, H(1, bilder?.length ? "7. Tabellen und Diagramme" : "7. Tabellen"));
   const ab = bloeckeAB(a.regulaer, true);
@@ -110,7 +118,7 @@ export function alsHtml(bl, esc) {
   const td = (c, tag) => { const a = zr(c), f = Array.isArray(c) ? {} : a[0]; return `<${tag}${f.rechts ? ' class="r"' : f.mitte ? ' class="m"' : ""}>${R(a)}</${tag}>`; };
   return bl.map(b => ({
     titel: () => `<div class="b-titel">${b.zeilen.map((z, i) => `<${i ? "p" : "h1"}>${esc(z)}</${i ? "p" : "h1"}>`).join("")}</div>`, h: () => `<h${b.ebene + 1}>${esc(b.text)}</h${b.ebene + 1}>`, p: () => `<p>${R(b.runs)}</p>`,
-    liste: () => `<ul>${b.punkte.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`, kasten: () => `<p class="kasten">${esc(b.text)}</p>`, abstand: () => "<br>", umbruch: () => '<hr class="umbruch">',
+    liste: () => `<ul>${b.punkte.map(x => `<li>${typeof x === "string" ? esc(x) : R(x)}</li>`).join("")}</ul>`, kasten: () => `<p class="kasten">${esc(b.text)}</p>`, abstand: () => "<br>", umbruch: () => '<hr class="umbruch">',
     tab: () => `<div class="scroll"><table class="daten${b.klein ? " klein" : ""}">${b.kopf ? `<thead><tr>${b.kopf.map(c => td(c, "th")).join("")}</tr></thead>` : ""}<tbody>${b.zeilen.map(z => `<tr>${z.map(c => td(c, "td")).join("")}</tr>`).join("")}</tbody></table></div>`,
     bild: () => `<div class="diagramm">${b.svg}</div>`, unterschrift: () => `<div class="unterschrift"><div>${b.links.map(x => R([x])).join("<br>")}</div><div>${b.rechts.map(x => R([x])).join("<br>")}</div></div>`
   })[b.typ]()).join("");
@@ -132,7 +140,7 @@ export async function alsPdf(bl, pr, titel) {
   for (const b of bl) ({
     titel: () => push({ stack: b.zeilen.map((t, i) => ({ text: t, fontSize: i ? 13 : 17, bold: true, alignment: "center", margin: [0, 0, 0, 8] })), margin: [0, 24, 0, 30] }),
     h: () => push({ text: b.text, bold: true, fontSize: [0, 13, 11.5, 10.5][b.ebene], margin: [0, [0, 14, 10, 8][b.ebene], 0, 5], ueberschrift: true }),
-    p: () => push({ text: R(b.runs), margin: [0, 0, 0, 5] }), liste: () => push({ ul: b.punkte, margin: [8, 0, 0, 6] }), abstand: () => push({ text: " " }), umbruch: () => { umbruch = true; },
+    p: () => push({ text: R(b.runs), margin: [0, 0, 0, 5] }), liste: () => push({ ul: b.punkte.map(x => typeof x === "string" ? x : { text: R(x) }), margin: [8, 0, 0, 6] }), abstand: () => push({ text: " " }), umbruch: () => { umbruch = true; },
     kasten: () => push({ table: { widths: ["*"], body: [[{ text: b.text, margin: [4, 4, 4, 4] }]] }, margin: [0, 16, 0, 12] }),
     tab: () => push({ unbreakable: b.zeilen.length < 16, fontSize: b.klein ? 8 : 9.5, margin: [0, 2, 0, 8], table: { headerRows: b.kopf ? 1 : 0, dontBreakRows: true, keepWithHeaderRows: 1, widths: b.breiten.map(x => (x * 481.9 / 100 - 9).toFixed(1) * 1), body: [...(b.kopf ? [b.kopf.map(c => td(c, true))] : []), ...b.zeilen.map(z => z.map(c => td(c)))] }, layout: { hLineWidth: () => .5, vLineWidth: () => .5, hLineColor: () => "#999", vLineColor: () => "#999" } }),
     bild: () => { const w = Math.min(481, 330 * b.w / b.h); push({ image: bilder[bi++], width: w, margin: [0, 4, 0, 10] }); },
@@ -167,7 +175,7 @@ export async function alsWord(bl, pr, titel) {
     ({
       titel: () => b.zeilen.forEach((t, i) => inhalt.push(abs([new D.TextRun({ text: t, bold: true, size: i ? 26 : 34 })], { alignment: D.AlignmentType.CENTER, spacing: { before: i ? 0 : 500, after: i === b.zeilen.length - 1 ? 600 : 160 } }))),
       h: () => inhalt.push(new D.Paragraph({ heading: [0, D.HeadingLevel.HEADING_1, D.HeadingLevel.HEADING_2, D.HeadingLevel.HEADING_3][b.ebene], pageBreakBefore: pb, keepNext: true, spacing: { before: [0, 300, 220, 160][b.ebene], after: 100 }, children: [new D.TextRun({ text: b.text })] })),
-      p: () => inhalt.push(abs(R(b.runs))), liste: () => b.punkte.forEach(t => inhalt.push(new D.Paragraph({ text: t, bullet: { level: 0 }, spacing: { after: 40 } }))), abstand: () => inhalt.push(abs([])), umbruch: () => { umbruch = true; },
+      p: () => inhalt.push(abs(R(b.runs))), liste: () => b.punkte.forEach(t => inhalt.push(new D.Paragraph({ children: R(typeof t === "string" ? [r(t)] : t), bullet: { level: 0 }, spacing: { after: 40 } }))), abstand: () => inhalt.push(abs([])), umbruch: () => { umbruch = true; },
       kasten: () => inhalt.push(new D.Paragraph({ children: [new D.TextRun(b.text)], spacing: { before: 400, after: 200 }, border: { top: linie, bottom: linie, left: linie, right: linie } })),
       tab: () => { const br = b.breiten.map(x => Math.round(x * W / 100)), size = b.klein ? 16 : 19;
         const zeile = (z, kopf) => new D.TableRow({ tableHeader: kopf, cantSplit: true, children: z.map((c, i) => { const f = Array.isArray(c) ? {} : zr(c)[0]; return new D.TableCell({ width: { size: br[i], type: D.WidthType.DXA }, margins: { top: 40, bottom: 40, left: 80, right: 80 }, shading: kopf ? { type: D.ShadingType.CLEAR, fill: "E8EAED", color: "auto" } : undefined, children: [new D.Paragraph({ alignment: f.rechts ? D.AlignmentType.RIGHT : f.mitte ? D.AlignmentType.CENTER : D.AlignmentType.LEFT, children: R(zr(c), { b: kopf, size }) })] }); }) });
