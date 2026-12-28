@@ -92,7 +92,11 @@ export function jahreslisten(pos) {
 export function pruefe(p, ctx) {
   const G = []; const g = (code, text, hart = false) => G.push({ code, text, hart });
   const st = {}, info = [], zeitraum = !!ctx.gj && !!ctx.jahresliste?.(p);
-  for (const m of p.verkehr || []) { st[m] = stoff(p, m, ctx.listen, zeitraum ? ctx.gj : null); info.push(...(st[m].info || [])); }
+  const modi = p.verkehr || [], basis = st.ADR = stoff(p, "ADR", ctx.listen, zeitraum ? ctx.gj : null), hatBasis = basis.eintraege.length > 0;
+  for (const m of modi) st[m] ??= stoff(p, m, ctx.listen, zeitraum ? ctx.gj : null);
+  // Geprüft wird gegen das ADR; andere Listen nur, wenn das ADR keinen Eintrag hat
+  const gegen = hatBasis ? ["ADR"] : [...new Set(modi.map(m => st[m].liste ? m : "ADR"))];
+  for (const m of gegen) info.push(...(st[m].info || []));
   if (p.quelle?.datumsart && p.datum) info.push(`Beförderungsdatum aus dem ${p.quelle.datumsart} übernommen`);
   if (zeitraum) info.push(`Jahresliste ohne Einzeldatum: Geschäftsjahr ${ctx.gj.name}`);
   else if (!p.datum) g("datum", "Beförderungsdatum fehlt oder ist nicht lesbar", true);
@@ -100,23 +104,26 @@ export function pruefe(p, ctx) {
   if (!p.richtung) g("richtung", "Nicht belegt, ob versendet oder empfangen", true);
   if (!p.verkehr?.length) g("verkehr", "Verkehrsträger nicht belegt", true);
   if (!p.un) g("un", "UN-Nummer fehlt oder ist nicht lesbar", true);
-  for (const m of p.verkehr || []) for (const x of st[m].gruende) g(x.code, x.text);
-  // wirksame Klasse: Beleg/Eingabe, sonst Eintrag der Stoffliste. Nie von einer Vorschrift auf eine andere übertragen.
-  const hk = hauptklasse(p.klasse);
-  const klasseJe = {};
-  for (const m of p.verkehr || []) klasseJe[m] = (st[m].eintrag && hauptklasse(st[m].eintrag.klasse)) || st[m].fest?.klasse || hk;
-  // Passt die angegebene Klasse zu keinem Verkehrsträger, gilt sie (nach Bestätigung) einheitlich in allen Übersichten
-  if (hk && !Object.values(klasseJe).includes(hk)) for (const m of p.verkehr || []) klasseJe[m] = hk;
-  const offenKl = (p.verkehr || []).filter(m => !klasseJe[m]);
+  for (const m of gegen) for (const x of st[m].gruende) g(x.code, x.text);
+  // Wirksame Klasse: Beleg/Eingabe, sonst ADR Tabelle A. Vorgabe des Nutzers: Die Klasse nach ADR gilt für alle Verkehrsträger.
+  // Nur wenn das ADR keinen Eintrag liefert, zählt die eigene Liste des Verkehrsträgers.
+  const hk = hauptklasse(p.klasse), klasseJe = {}, adrKlasse = (basis.eintrag && hauptklasse(basis.eintrag.klasse)) || basis.fest?.klasse || "";
+  for (const m of modi) klasseJe[m] = hatBasis ? hk || adrKlasse : (st[m].eintrag && hauptklasse(st[m].eintrag.klasse)) || st[m].fest?.klasse || hk;
+  if (hk && !Object.values(klasseJe).includes(hk)) for (const m of modi) klasseJe[m] = hk;
+  const offenKl = modi.filter(m => !klasseJe[m]);
   if (p.klasse && !hk) g("klasse_unlesbar", `Klasse „${p.klasse}“ ist keine Klasse nach 2.1.1.1 ADR`, true);
-  else if (offenKl.length) g("klasse_fehlt", `Klasse nicht belegt (${offenKl.map(m => VERKEHR[m].kurz).join(", ")}) – ${NN}`, true);
-  const klasse = hk || (p.verkehr || []).map(m => klasseJe[m]).find(Boolean) || "";
+  else if (offenKl.length) g("klasse_fehlt", `Klasse nicht belegt (${hatBasis ? "ADR" : offenKl.map(m => VERKEHR[m].kurz).join(", ")}) – ${NN}`, true);
+  const klasse = hk || modi.map(m => klasseJe[m]).find(Boolean) || adrKlasse;
   if (new Set(Object.values(klasseJe).filter(Boolean)).size > 1) g("klasse_modi", "Die Klasse unterscheidet sich zwischen den Verkehrsträgern");
+  if (hatBasis && klasse) {
+    const andere = modi.filter(m => m !== "ADR"); if (andere.length) info.push(`Klasse nach ADR gilt auch für ${andere.map(m => VERKEHR[m].kurz).join(", ")}`);
+    for (const m of andere) { const k = [...new Set((st[m].eintrag ? [st[m].eintrag] : st[m].eintraege).map(e => hauptklasse(e.klasse)))]; if (k.length && !k.includes(klasse)) info.push(`Stoffliste ${VERKEHR[m].kurz} ${st[m].liste.ausgabe} nennt Klasse ${k.join(" / ")}, verwendet wird Klasse ${klasse}`); if (st[m].eintrag?.hinweis) info.push(`Stoffliste ${VERKEHR[m].kurz} ${st[m].liste.ausgabe}: „${st[m].eintrag.hinweis}“`); }
+  }
   // Fehlende Angaben aus der Stoffliste ergänzen. Die Position selbst bleibt unverändert, die Herkunft wird mitgeführt.
   const ergaenzt = {};
   for (const f of ["klasse", "vg", "benennung"]) {
     if (p[f] || (p.hinweise || []).some(h => h.code === "unlesbar:" + f)) continue; // unlesbare Belegangabe nicht überdecken
-    const m = (p.verkehr || []).find(m => st[m].fest?.[f]);
+    const m = (f === "klasse" && hatBasis ? ["ADR"] : modi).find(m => st[m].fest?.[f]);
     if (m) ergaenzt[f] = { wert: st[m].fest[f], quelle: listenName(st[m]), fundstelle: st[m].fundstelle };
   }
   // Menge
@@ -127,7 +134,7 @@ export function pruefe(p, ctx) {
   if (e?.volumen !== undefined && !p.dichte) g("dichte", `Menge in ${p.einheit} ohne belegte Dichte – ${NN}`, true);
   if (e?.volumen !== undefined && p.dichte && klasse === "2") g("gas_liter", "Gase: Literangabe kann der Fassungsraum des Gefäßes sein – Masse prüfen");
   if (!p.mengenart) g("mengenart", "Nicht belegt, ob netto, brutto oder Nettoexplosivstoffmasse");
-  if (!p.benennung && !ergaenzt.benennung) { if ((p.verkehr || []).some(m => st[m].eintraege.length)) info.push("Benennung nicht belegt"); else g("benennung", "Benennung fehlt"); }
+  if (!p.benennung && !ergaenzt.benennung) { if (hatBasis || modi.some(m => st[m].eintraege.length)) info.push("Benennung nicht belegt"); else g("benennung", "Benennung fehlt"); }
   if (p.art === "1136" && !(p.verkehr || []).includes("ADR")) g("art_1136", "1.1.3.6 ADR ohne Verkehrsträger Straße");
   if (ctx.duplikate?.has(p.id)) g("duplikat", `Möglicher doppelter Beleg (wie Nr. ${ctx.duplikate.get(p.id)})`);
   for (const h of p.hinweise || []) g(h.code, h.text, !!h.hart);
@@ -140,7 +147,7 @@ export function pruefe(p, ctx) {
 }
 function fingerabdruck(p, st) {
   return JSON.stringify([p.datum, p.richtung, p.verkehr, p.un, p.klasse, p.vg, p.menge, p.einheit, p.mengenart, p.dichte, p.art,
-    MODI.map(m => st[m] ? [st[m].liste?.id, st[m].eintrag?.nr] : 0)]);
+    MODI.map(m => st[m] && (p.verkehr?.includes(m) || p.stoff?.[m]) ? [st[m].liste?.id, st[m].eintrag?.nr] : 0)]);
 }
 export function bestaetige(p, erg, notiz = "") {
   if (erg.hart) throw new Error("Position hat fehlende Pflichtangaben");

@@ -32,7 +32,7 @@ export function auswerten({ kunde, jahr, positionen, listen }) {
   const stufeT = sum(ohneLuft(reg)), stufeMitC = stufeT.plus(sum(ohneLuft(sonderAlle)));
   // verwendete Regelwerksausgaben
   const ausg = new Map();
-  for (const { p, e } of alle) for (const m of p.verkehr) { const l = e.stoffe[m]?.liste; const k = m + "|" + (l ? l.id : ""); const a = ausg.get(k) || { modus: m, liste: l, anzahl: 0 }; a.anzahl++; ausg.set(k, a); }
+  for (const { p, e } of alle) for (const m of p.verkehr) { const l = e.stoffe[m]?.liste; const basis = !l && e.stoffe.ADR?.eintraege.length ? e.stoffe.ADR.liste : null; const k = m + "|" + (l ? l.id : basis ? "ADR:" + basis.id : ""); const a = ausg.get(k) || { modus: m, liste: l, basis, anzahl: 0 }; a.anzahl++; ausg.set(k, a); }
   return {
     kunde, jahr, gj, frist: datumPlus(datumPlus(gj.bis, { tage: 1 }), { monate: 6, tage: -1 }),
     alle, ok, offen, duplikate, regulaer: block(reg), sonder, sonderGesamt: block(sonderAlle),

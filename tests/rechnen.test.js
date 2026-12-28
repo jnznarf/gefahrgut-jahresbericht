@@ -36,8 +36,7 @@ test("Abnahme 6: Straße und See", () => { const a = aw(pos({ menge: "2000", ver
 
 test("Luftverkehr getrennt, kombinierte Sendung zählt", () => { const a = aw(pos({ verkehr: ["IATA"] }), pos({ verkehr: ["ADR", "IATA"], menge: "500" })); assert.deepEqual([a.stufe.t.de(), a.stufe.luft.de(), a.stufe.luftKombiniert.de()], ["0,500", "1,000", "0,500"]); });
 test("fehlende Liste, abweichende Klasse, Mehrfacheinträge, Doppelte", () => {
-  assert.match(gr(aw(pos({ verkehr: ["RID"], klasse: "" }))), /Keine Stoffliste RID/); assert.equal(aw(pos({ verkehr: ["RID"], klasse: "" })).offen[0].e.klasse, "");
-  assert.match(gr(aw(pos({ verkehr: ["ADR", "RID"], klasse: "" }))), /Klasse nicht belegt \(RID\)/);
+  { const l = listen.filter(x => x.vorschrift === "IMDG"), f = o => auswerten({ kunde, jahr: 2025, positionen: [pos({ klasse: "", ...o })], listen: l }); assert.match(gr(f({ verkehr: ["RID"] })), /Keine Stoffliste ADR/); assert.equal(f({ verkehr: ["RID"] }).offen[0].e.klasse, ""); assert.equal(f({ verkehr: ["IMDG"] }).ok[0].e.klasse, "3"); }
   assert.match(gr(aw(pos({ klasse: "8" }))), /weicht/); assert.match(aw(pos({ un: "9902", klasse: "8", vg: "" })).ok[0].e.info.join(), /2 Einträge.*Verpackungsgruppe nicht eindeutig/); assert.equal(aw(pos({ un: "9902", klasse: "8", vg: "III" })).ok.length, 1);
   const d = aw(pos({ belegnr: "X" }), pos({ belegnr: "X" })); assert.equal(d.alle.length, 2); assert.equal(d.offen.length, 1); assert.match(gr(d), /doppelter Beleg/);
   assert.ok(aw(pos({}), pos({ mengenart: "brutto" })).regulaer.a.mischung);
@@ -80,8 +79,6 @@ test("Ergänzung aus der Stoffliste: gekennzeichnet, Beleg bleibt unverändert",
   a = auswerten({ kunde, jahr: 2025, positionen: [pos({ un: "9906", klasse: "", vg: "" })], listen: [L("ADR", "2025", "2025-01-01", "2026-12-31", [E("9906", "3", "II"), E("9906", "3", "III", "3", { hinweis: "BEFÖRDERUNG VERBOTEN" })])] }); assert.match(gr(a), /bitte auswählen/);
   // verschiedene Klassen: nichts ergänzen
   const l2 = [L("ADR", "2025", "2025-01-01", "2026-12-31", [E("9905", "3", "II"), E("9905", "8", "II")])]; a = auswerten({ kunde, jahr: 2025, positionen: [pos({ un: "9905", klasse: "", vg: "" })], listen: l2 }); assert.equal(a.offen[0].e.klasse, ""); assert.match(gr(a), /Klasse nicht belegt/);
-  // nie auf eine andere Vorschrift übertragen
-  a = aw(pos({ verkehr: ["ADR", "RID"], klasse: "" })); assert.equal(a.offen[0].e.klasseJe.RID, ""); assert.match(gr(a), /Klasse nicht belegt \(RID\)/);
   // Beleg widerspricht der Liste: nichts ergänzen
   a = aw(pos({ klasse: "8", vg: "", benennung: "" })); assert.deepEqual(a.offen[0].e.ergaenzt, {});
   // unlesbare Belegangabe wird nicht überdeckt
@@ -130,4 +127,15 @@ test("PDF: Tabelle, Fließtext und Unklares", async () => {
 test("Klasse von Hand gesetzt: Abweichung bleibt offen, nach Bestätigung überall gleich gezählt", () => {
   const p = pos({ klasse: "8", herkunft: { klasse: "Eingabe" } }); let a = aw(p); assert.match(gr(a), /Klasse 8 \(Eingabe\) weicht von ADR 2025 ab \(Klasse 3\)/);
   bestaetige(p, a.offen[0].e); a = aw(p); assert.deepEqual([a.regulaer.a.klassen.map(k => k.klasse), a.regulaer.b.ADR.klassen.map(k => k.klasse)], [["8"], ["8"]]);
+});
+test("Klasse nach ADR gilt für alle Verkehrsträger", () => {
+  let a = aw(pos({ verkehr: ["ADR", "RID", "ADN"], klasse: "" }), pos({ verkehr: ["RID"], klasse: "", un: "9902", vg: "III" })); assert.equal(a.ok.length, 2);
+  assert.deepEqual(a.ok[0].e.klasseJe, { ADR: "3", RID: "3", ADN: "3" }); assert.deepEqual(a.ok[1].e.klasseJe, { RID: "8" }); assert.equal(a.ok[1].e.ergaenzt.klasse.quelle, "ADR 2025, Tabelle A");
+  assert.ok(a.ausgaben.every(x => x.liste || x.basis)); assert.equal(a.regulaer.b.RID.gesamt.summe.de(), "2,000");
+  // Verpackungsgruppe wird nicht auf andere Verkehrsträger übertragen
+  assert.equal(aw(pos({ verkehr: ["RID"], klasse: "", vg: "" })).ok[0].e.vg, "");
+  // andere Liste nennt andere Klasse: ADR gilt, Hinweis ohne offene Position
+  const l = [listen[0], L("IMDG", "2025", "2025-01-01", "2026-12-31", [E("9901", "8", "II")])]; a = auswerten({ kunde, jahr: 2025, positionen: [pos({ verkehr: ["ADR", "IMDG"], klasse: "" })], listen: l }); assert.deepEqual(a.ok[0].e.klasseJe, { ADR: "3", IMDG: "3" }); assert.match(a.ok[0].e.info.join(), /IMDG-Code 2025 nennt Klasse 8/);
+  // Beleg widerspricht ADR oder UN unbekannt: bleibt offen, auch bei Seeverkehr
+  assert.match(gr(aw(pos({ verkehr: ["IMDG"], klasse: "8" }))), /weicht von ADR 2025 ab/); assert.match(gr(aw(pos({ verkehr: ["RID"], un: "9999", klasse: "" }))), /UN 9999 steht nicht in der Stoffliste ADR/);
 });
